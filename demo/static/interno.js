@@ -1,4 +1,3 @@
-
 const app = document.getElementById("app");
 let campanhasCache = [];
 let campanhaAtual = null;
@@ -8,8 +7,17 @@ let usuarioAtual = null;
 let viewAtual = "campanhas";
 let filtroCampanhaV9 = "TODAS";
 let notificacoes = [];
+
+/* Historico de notificacoes: arquivadas ficam ocultas, a
+   menos que a pessoa peca para ver. */
+let mostrarArquivadas = false;
+
+const ehArquivada = item =>
+  ["ARQUIVADO", "ARQUIVADA"].includes(
+    String(item.status_envio || "").toUpperCase()
+  );
 let notificacaoResumo = {pendentes:0, enviados:0, erros:0, arquivados:0};
-let notificacaoProvider = {configurado:false, provider:"POWER_AUTOMATE"};
+let notificacaoProvider = {configurado:false, provider:"BREVO"};
 let notificacaoAutomacao = {
   habilitada: false,
   provider_configurado: false,
@@ -182,6 +190,25 @@ async function api(url, opt = {}) {
   );
 
   try {
+    /* Em homologacao o backend identifica o usuario pelo
+       e-mail informado na tela de acesso. Em producao quem
+       preenche essa identidade e o Entra ID, e este header
+       simplesmente e ignorado.                            */
+    const emailUsuario =
+      localStorage.getItem(
+        "portal_interno_email"
+      );
+
+    if (emailUsuario) {
+      opt = Object.assign({}, opt);
+
+      opt.headers = Object.assign(
+        {},
+        opt.headers,
+        {"x-usuario-email": emailUsuario}
+      );
+    }
+
     const r =
       await fetch(
         url,
@@ -194,6 +221,13 @@ async function api(url, opt = {}) {
       d =
         await r.json();
     } catch {}
+
+    /* Sessao expirada ou inexistente: volta para o login. */
+    if (r.status === 401) {
+      sessionStorage.removeItem("senha_ok_interno");
+      window.location.href = "index.html";
+      return new Promise(() => {});
+    }
 
     if (!r.ok) {
       throw new Error(
@@ -394,7 +428,47 @@ function fluxoCampanha(campanha, eps) {
 }
 
 
+/* Cada etapa da barra leva a aba onde aquela fase aparece.
+   A etapa atual e a de encerramento levam a "Proxima acao",
+   onde fica o formulario do que precisa ser feito agora. */
+function abaDaEtapa(indice, etapaAtualFluxo) {
+  if (indice === etapaAtualFluxo) return "acoes";
+
+  return (
+    {
+      0: "resumo",
+      1: "kpis",
+      2: "eps",
+      3: "diario",
+      4: "acoes"
+    }[indice] || "acoes"
+  );
+}
+
+function estilosFluxoClicavel() {
+  if (document.getElementById("fluxoClicavelEstilos")) return;
+
+  const style = document.createElement("style");
+  style.id = "fluxoClicavelEstilos";
+  style.textContent = `
+    .flow-step.clicavel{cursor:pointer}
+    .flow-step.clicavel strong{text-decoration:underline;text-underline-offset:3px}
+    .flow-step.clicavel:hover span{box-shadow:0 0 0 5px var(--c-accent-soft,#F2EAFC)}
+    .flow-step.clicavel:focus-visible{outline:2px solid var(--c-accent,#6B21C8);outline-offset:4px;border-radius:6px}
+
+    .diario-filtro{display:flex;flex-wrap:wrap;gap:6px;margin:12px 0 16px}
+    .diario-item{padding:12px 14px;border:1px solid var(--c-rule,#DFD8CC);border-left:3px solid var(--c-accent,#6B21C8);border-radius:6px;background:var(--c-surface,#FBFAF7);margin-bottom:8px}
+    .diario-item.edunova{border-left-color:var(--c-ink,#17161B)}
+    .diario-item header{display:flex;justify-content:space-between;gap:10px;font-size:13px;color:var(--c-ink-3,#8B8379);margin-bottom:6px}
+    .diario-item header strong{color:var(--c-ink,#17161B)}
+    .diario-item p{margin:0;white-space:pre-wrap;font-size:14px;line-height:1.55}
+  `;
+  document.head.appendChild(style);
+}
+
 function fluxoVisual(campanha, eps) {
+  estilosFluxoClicavel();
+
   const fluxo = fluxoCampanha(campanha, eps);
   const etapas = [
     "Planejamento",
@@ -423,7 +497,12 @@ function fluxoVisual(campanha, eps) {
 
     <div class="flow-track">
       ${etapas.map((nome, indice) => `
-        <div class="flow-step ${indice < fluxo.etapa ? "done" : ""} ${indice === fluxo.etapa ? "active" : ""}">
+        <div
+          class="flow-step clicavel ${indice < fluxo.etapa ? "done" : ""} ${indice === fluxo.etapa ? "active" : ""}"
+          data-tab="${abaDaEtapa(indice, fluxo.etapa)}"
+          role="button" tabindex="0"
+          title="Abrir ${esc(nome)}"
+        >
           <span>${indice < fluxo.etapa ? "✓" : indice + 1}</span>
           <strong>${nome}</strong>
         </div>
@@ -524,7 +603,7 @@ async function carregar() {
     } else {
       notificacaoProvider = {
         configurado: false,
-        provider: "POWER_AUTOMATE"
+        provider: "BREVO"
       };
     }
 
@@ -644,6 +723,20 @@ function renderPortal(
           </button>
 
           <button
+            id="navDashboard"
+            class="${viewAtual === "dashboard" ? "active" : ""}"
+          >
+            Histórico
+          </button>
+
+          <button
+            id="navApuracao"
+            class="${viewAtual === "apuracao" ? "active" : ""}"
+          >
+            Dashboard
+          </button>
+
+          <button
             id="navNotificacoes"
             class="${viewAtual === "notificacoes" ? "active" : ""}"
           >
@@ -697,6 +790,24 @@ function renderPortal(
             </span>
           </div>
 
+          <button
+            class="v9-logout"
+            data-senha-acao="trocar"
+            title="Trocar senha"
+            aria-label="Trocar senha"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/></svg>
+          </button>
+
+          <button
+            class="v9-logout"
+            data-senha-acao="sair"
+            title="Sair"
+            aria-label="Sair"
+          >
+            ↗
+          </button>
+
         </div>
 
       </header>
@@ -718,11 +829,15 @@ function renderPortal(
                   ${acessosViewV6()}
                 </div>
               `
-              : `
-                <div class="v9-contained-page">
-                  ${notificacoesViewV7()}
-                </div>
-              `
+              : viewAtual === "dashboard"
+                ? dashboardConteudo()
+                : viewAtual === "apuracao"
+                  ? apuracaoConteudo()
+                  : `
+                  <div class="v9-contained-page">
+                    ${notificacoesViewV7()}
+                  </div>
+                `
         }
 
       </main>
@@ -764,6 +879,45 @@ function renderPortal(
 
   document
     .getElementById(
+      "navDashboard"
+    )
+    .onclick =
+      async () => {
+        viewAtual = "dashboard";
+
+        /* Busca os dados uma vez e guarda: os filtros
+           trabalham sobre o que ja esta na memoria.     */
+        await carregarDashboard();
+
+        renderPortal(
+          usuarioAtual,
+          campanhasCache
+        );
+      };
+
+  if (viewAtual === "dashboard") {
+    bindDashboardFiltros();
+  }
+
+  document
+    .getElementById(
+      "navApuracao"
+    )
+    .onclick =
+      async () => {
+        viewAtual = "apuracao";
+
+        /* Dashboard de apuracao: app/static/apuracao.js */
+        await carregarApuracao();
+
+        renderPortal(
+          usuarioAtual,
+          campanhasCache
+        );
+      };
+
+  document
+    .getElementById(
       "navNotificacoes"
     )
     .onclick =
@@ -785,7 +939,13 @@ function renderPortal(
     viewAtual === "acessos"
   ) {
     bindAcessosV6();
-  } else {
+  } else if (
+    viewAtual === "apuracao"
+  ) {
+    bindApuracao();
+  } else if (
+    viewAtual === "notificacoes"
+  ) {
     bindNotificacoesV7();
   }
 }
@@ -1441,6 +1601,7 @@ function campanhasViewV6(
           <button
             class="v9-primary-action"
             id="novaCampanha"
+            ${perfilPode(["PLANEJAMENTO", "ADMIN"]) ? "" : "hidden"}
           >
             <span>+</span>
             Nova campanha
@@ -1522,6 +1683,7 @@ function campanhasViewV6(
       <button
         class="v10-acao principal"
         id="novaCampanhaQuick"
+        ${perfilPode(["PLANEJAMENTO", "ADMIN"]) ? "" : "hidden"}
       >
         <span class="v10-acao-marca">+</span>
 
@@ -2131,19 +2293,19 @@ function notificacoesViewV7() {
           <div class="notice success">
             <strong>Envio automático ativo.</strong>
             Novas notificações geradas pelo workflow
-            serão enviadas automaticamente pelo Power Automate.
+            serão enviadas automaticamente por e-mail (Brevo).
           </div>
         `
         : notificacaoProvider.configurado
           ? `
             <div class="notice">
-              <strong>Power Automate conectado, mas o automático está desligado.</strong>
+              <strong>Envio de e-mail configurado, mas o automático está desligado.</strong>
               A fila permanece protegida até a ativação da V8.
             </div>
           `
           : `
             <div class="notice">
-              O Power Automate ainda não está conectado.
+              O envio de e-mail (Brevo) ainda não está configurado.
             </div>
           `
     }
@@ -2200,7 +2362,7 @@ function notificacoesViewV7() {
         </div>
 
         <div class="v8-auto-card">
-          <span>POWER AUTOMATE</span>
+          <span>E-MAIL (BREVO)</span>
 
           <strong>
             ${
@@ -2398,6 +2560,23 @@ function notificacoesViewV7() {
 
         <div class="notification-actions">
 
+          ${
+            notificacoes.some(ehArquivada)
+              ? `
+                <button
+                  class="btn secondary"
+                  id="toggleArquivadas"
+                >
+                  ${
+                    mostrarArquivadas
+                      ? "Ocultar arquivadas"
+                      : `Mostrar arquivadas (${notificacoes.filter(ehArquivada).length})`
+                  }
+                </button>
+              `
+              : ""
+          }
+
           <button
             class="btn secondary"
             id="refreshNotifications"
@@ -2410,11 +2589,12 @@ function notificacoesViewV7() {
       </div>
 
       ${
-        notificacoes.length
+        notificacoes.filter(item => mostrarArquivadas || !ehArquivada(item)).length
           ? `
             <div class="notification-list">
               ${
                 notificacoes
+                  .filter(item => mostrarArquivadas || !ehArquivada(item))
                   .map(
                     item =>
                       notificacaoCardV7(
@@ -2429,7 +2609,13 @@ function notificacoesViewV7() {
             <div class="empty-state">
               <div class="empty-icon">✓</div>
               <h2>Nenhuma notificação</h2>
-              <p>O histórico está vazio.</p>
+              <p>
+                ${
+                  notificacoes.length
+                    ? "Só há notificações arquivadas. Use \"Mostrar arquivadas\" para vê-las."
+                    : "O histórico está vazio."
+                }
+              </p>
             </div>
           `
       }
@@ -2557,6 +2743,22 @@ function notificacaoCardV7(
 
 
 function bindNotificacoesV7() {
+  const toggleArquivadas =
+    document.getElementById(
+      "toggleArquivadas"
+    );
+
+  if (toggleArquivadas) {
+    toggleArquivadas.onclick = () => {
+      mostrarArquivadas = !mostrarArquivadas;
+
+      renderPortal(
+        usuarioAtual,
+        campanhasCache
+      );
+    };
+  }
+
   document
     .getElementById(
       "refreshNotifications"
@@ -2867,7 +3069,7 @@ function abrirConfirmacaoEnvioV72(modo) {
           </div>
           <div>
             <span>Conector</span>
-            <strong>Power Automate</strong>
+            <strong>Brevo</strong>
           </div>
         </div>
 
@@ -3068,6 +3270,594 @@ function rows(campanhas) {
     .join("");
 }
 
+/* ==========================================================
+   PERFIL DO USUARIO
+   ==========================================================
+   O backend e quem decide de verdade — estas funcoes existem
+   para a tela nao oferecer uma acao que o perfil nao pode
+   executar. Botao que so da erro ao ser clicado parece
+   defeito do sistema, nao regra de negocio.
+   ========================================================== */
+
+function perfilAtual() {
+  return (usuarioAtual?.perfil || "").toUpperCase();
+}
+
+function perfilPode(perfis) {
+  return perfis.includes(perfilAtual());
+}
+
+/* Aviso no lugar do botao, para a pessoa entender por que a
+   acao nao esta disponivel em vez de achar que sumiu. */
+function avisoSemPermissao(dono) {
+  return `
+    <div class="panel action-panel">
+      <div class="action-copy">
+        <h2>Aguardando ${esc(dono)}</h2>
+        <p class="muted">
+          Esta etapa e conduzida pelo ${esc(dono)}.
+          Voce acompanha o andamento por aqui.
+        </p>
+      </div>
+    </div>
+  `;
+}
+
+
+/* ==========================================================
+   ACOMPANHAMENTO INTERNO
+   ==========================================================
+   Comercial e Planejamento registram o andamento diario da
+   campanha que esta com as EPS. Complementa o que a EPS
+   informa, sem substituir: os dois convivem no historico,
+   separados pela origem.
+   ========================================================== */
+
+/* ==========================================================
+   INDICADORES DO FUNIL
+   ==========================================================
+   Calculados a partir dos volumes, ao vivo, enquanto o
+   Planejamento digita.
+
+   Nao sao gravados de proposito: guardar o numero e o
+   percentual abriria espaco para os dois discordarem quando
+   alguem corrigisse um volume e esquecesse o resto.
+   ========================================================== */
+
+function calcularIndicadoresFunil() {
+
+  const caixa =
+    document.getElementById("funIndicadores");
+
+  if (!caixa) return;
+
+  /* Soma das EPS. Campo que nenhuma EPS preencheu fica
+     null, para nao virar um zero que ninguem informou.  */
+  const total = campo => {
+    let soma = null;
+
+    document
+      .querySelectorAll(`.fun-campo[data-campo="${campo}"]`)
+      .forEach(input => {
+        const valor = parseInt(input.value, 10);
+        if (Number.isFinite(valor)) soma = (soma || 0) + valor;
+      });
+
+    const alvo = document.getElementById(`funTotal-${campo}`);
+    if (alvo) alvo.textContent = soma === null ? "—" : soma.toLocaleString("pt-BR");
+
+    return soma;
+  };
+
+  const mailing      = total("mailing");
+  const trabalhado   = total("mailing_trabalhado");
+  const tentativas   = total("tentativas");
+  const alo          = total("alo");
+  const efetivos     = total("efetivos");
+  const vendas       = total("vendas");
+  const matriculas   = total("matriculas");
+
+  const pct = (parte, base) => {
+    if (parte === null || !base) return null;
+    return (parte / base * 100).toFixed(1) + "%";
+  };
+
+  const razao = (parte, base) => {
+    if (parte === null || !base) return null;
+    return (parte / base).toFixed(2);
+  };
+
+  const indicadores = [
+    ["% trabalhado",       pct(trabalhado, mailing)],
+    ["Spin",               razao(tentativas, mailing)],
+    ["% alô sobre base",   pct(alo, mailing)],
+    ["% efetivo sobre base", pct(efetivos, mailing)],
+    ["Conversão de venda", pct(vendas, efetivos)],
+    ["Matrícula s/ venda", pct(matriculas, vendas)],
+    ["Retorno",            pct(matriculas ?? vendas, mailing)]
+  ].filter(
+    item => item[1] !== null
+  );
+
+  if (!indicadores.length) {
+    caixa.style.display = "none";
+    return;
+  }
+
+  caixa.style.display = "flex";
+
+  caixa.innerHTML =
+    `<strong>Indicadores</strong>`
+    + indicadores
+        .map(
+          ([nome, valor]) =>
+            `<span>${esc(nome)}: ${esc(valor)}</span>`
+        )
+        .join("");
+}
+
+
+const CAMPOS_FUNIL_EPS = [
+  ["mailing", "Mailing"],
+  ["mailing_trabalhado", "Trabalhado"],
+  ["tentativas", "Tentativas"],
+  ["alo", "Alô (atendidos)"],
+  ["efetivos", "Efetivos"],
+  ["vendas", "Vendas"],
+  ["matriculas", "Matrículas"]
+];
+
+/* Uma linha por EPS, uma coluna por etapa do funil, e a
+   linha de total somando. Tabela em vez de um formulario
+   por EPS: com 3 EPS, comparar lado a lado ajuda a achar
+   numero digitado errado.                               */
+function blocosFunilPorEps(listaEps) {
+  const nomes = (listaEps || []).map(item => item.eps).filter(Boolean);
+
+  if (!nomes.length) {
+    return `<div class="notice">Nenhuma EPS liberada nesta campanha.</div>`;
+  }
+
+  return `
+    <div class="v9-table-scroll">
+      <table class="v9-table">
+        <thead>
+          <tr>
+            <th>EPS</th>
+            ${CAMPOS_FUNIL_EPS.map(([, rotulo]) => `<th>${esc(rotulo)}</th>`).join("")}
+          </tr>
+        </thead>
+        <tbody>
+          ${nomes.map(nome => `
+            <tr>
+              <td><strong>${esc(nome)}</strong></td>
+              ${CAMPOS_FUNIL_EPS.map(([campo]) => `
+                <td>
+                  <input
+                    class="fun-campo"
+                    data-eps="${esc(nome)}"
+                    data-campo="${campo}"
+                    type="number" min="0"
+                    style="min-width:90px"
+                  >
+                </td>
+              `).join("")}
+            </tr>
+          `).join("")}
+          ${
+            nomes.length > 1
+              ? `<tr>
+                   <td><strong>Total</strong></td>
+                   ${CAMPOS_FUNIL_EPS.map(([campo]) => `
+                     <td><strong id="funTotal-${campo}">—</strong></td>
+                   `).join("")}
+                 </tr>`
+              : ""
+          }
+        </tbody>
+      </table>
+    </div>
+  `;
+}
+
+function lerFunilPorEps() {
+  const funil = {};
+
+  document.querySelectorAll(".fun-campo").forEach(input => {
+    if (input.value === "") return;
+
+    funil[input.dataset.eps] = funil[input.dataset.eps] || {};
+    funil[input.dataset.eps][input.dataset.campo] = input.value;
+  });
+
+  return funil;
+}
+
+function bindFunilEncerramento() {
+  document
+    .querySelectorAll(".fun-campo")
+    .forEach(campo => {
+      campo.oninput = calcularIndicadoresFunil;
+    });
+}
+
+
+function bindAcompanhamentoInterno() {
+
+  const botao =
+    document.getElementById(
+      "salvarAcompanhamento"
+    );
+
+  if (!botao) return;
+
+  botao.onclick = async () => {
+
+    const msg =
+      document.getElementById("acMsg");
+
+    const numero = id => {
+      const valor =
+        document.getElementById(id)?.value;
+
+      return valor === "" || valor === undefined
+        ? null
+        : valor;
+    };
+
+    const corpo = {
+      data_referencia:
+        document.getElementById("acData").value,
+
+      eps:
+        document.getElementById("acEps").value,
+
+      mailing_trabalhado:
+        numero("acTrabalhado"),
+
+      tentativas_disparos:
+        numero("acTentativas"),
+
+      contatos_alo:
+        numero("acContatos"),
+
+      produtivos:
+        numero("acProdutivos"),
+
+      vendas:
+        numero("acVendas"),
+
+      matriculas:
+        numero("acMatriculas"),
+
+      ocorrencias_relevantes:
+        document.getElementById("acObs").value || null
+    };
+
+    if (!corpo.data_referencia) {
+      msg.textContent =
+        "Informe a data do acompanhamento.";
+      return;
+    }
+
+    try {
+      botao.disabled = true;
+      msg.textContent = "";
+
+      await api(
+        "/api/internal/campaigns/"
+        + encodeURIComponent(campanhaAtual.campanha.codigo_campanha)
+        + "/monitoring",
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(corpo)
+        }
+      );
+
+      /* Recarrega o detalhe para a linha nova aparecer na
+         tabela logo abaixo do formulario.               */
+      campanhaAtual =
+        await api(
+          "/api/internal/campaigns/"
+          + encodeURIComponent(
+              campanhaAtual.campanha.codigo_campanha
+            )
+        );
+
+      renderDetalhe("performance");
+
+    } catch (erro) {
+      botao.disabled = false;
+      msg.textContent = erro.message;
+    }
+  };
+}
+
+
+/* ==========================================================
+   ATUACAO POR CANAL E COPY
+   ==========================================================
+   Mostra a sugestao do Planejamento e o que cada EPS definiu
+   de fato, com a copy de WhatsApp e a imagem quando houver.
+   ========================================================== */
+
+const CANAL_LABEL = {
+  WHATSAPP: "WhatsApp",
+  DISCADOR: "Discador",
+  RCS: "RCS",
+  TODOS: "Todos os canais"
+};
+
+function chipsCanais(canais) {
+  if (!canais || !canais.length) {
+    return `<span class="muted">Não informado</span>`;
+  }
+
+  return canais
+    .map(
+      canal => `
+        <span class="v9-status-pill neutral">
+          ${esc(CANAL_LABEL[canal] || canal)}
+        </span>
+      `
+    )
+    .join(" ");
+}
+
+/* ==========================================================
+   ATUACAO POR CANAL E COPY — DETALHE DA CAMPANHA
+   Mostra a sugestao do Planejamento e a atuacao de cada EPS.
+   O Comercial (e o Admin) pode preencher ou corrigir canais e
+   copy de qualquer EPS, em qualquer etapa — inclusive com a
+   campanha ja em execucao.
+========================================================== */
+
+let editandoCopyEps = null;
+let copyImagemNova = null;
+
+const CANAIS_COPY = [
+  ["WHATSAPP", "WhatsApp"],
+  ["DISCADOR", "Discador"],
+  ["RCS", "RCS"],
+  ["TODOS", "Todos os canais"]
+];
+
+function painelAtuacao(d) {
+
+  const dados = campanhaAtual?.atuacao || {};
+  const sugestao = dados.sugestao;
+  const atuacoes = dados.eps || [];
+  const podeEditar = perfilPode(["COMERCIAL", "ADMIN"]);
+
+  const nomesEps = [
+    ...new Set([
+      ...(d.eps || []).map(item => String(item.eps || "").toUpperCase()),
+      ...atuacoes.map(item => String(item.eps || "").toUpperCase())
+    ].filter(Boolean))
+  ].sort();
+
+  if (!sugestao && !atuacoes.length && !(podeEditar && nomesEps.length)) return "";
+
+  const atuacaoDe = eps =>
+    atuacoes.find(item => String(item.eps || "").toUpperCase() === eps);
+
+  const formulario = (eps, item) => {
+    const canais = item?.canais || [];
+
+    return `
+      <div class="dash-bloco aprendizado" style="margin-top:16px">
+        <b>${esc(eps)} — editar canais e copy</b>
+
+        <div class="v10-filtros" style="margin:8px 0 12px">
+          ${CANAIS_COPY.map(([valor, rotulo]) => `
+            <label class="v10-filtro" style="cursor:pointer">
+              <input type="checkbox" class="copyCanalInt" value="${valor}"
+                     ${canais.includes(valor) ? "checked" : ""}> ${rotulo}
+            </label>
+          `).join("")}
+        </div>
+
+        <label>Copy do WhatsApp <span class="optional-label">vale quando WhatsApp estiver marcado</span></label>
+        <textarea id="copyTextoInt" style="min-height:120px">${esc(item?.copy_whatsapp || "")}</textarea>
+
+        <label style="margin-top:12px">Imagem <span class="optional-label">PNG, JPG ou WEBP até 1,5 MB</span></label>
+        <input id="copyImagemInt" type="file" accept="image/png,image/jpeg,image/webp">
+        <div id="copyImagemPreviaInt">
+          ${
+            item?.imagem_base64
+              ? `<img src="data:${esc(item.imagem_tipo)};base64,${esc(item.imagem_base64)}"
+                      alt="Imagem atual"
+                      style="max-width:220px;margin-top:10px;border:1px solid var(--c-rule);border-radius:6px;display:block">
+                 <small class="muted">Imagem atual. Envie outra para substituir.</small>`
+              : ""
+          }
+        </div>
+
+        <div id="copyMsgInt"></div>
+
+        <div class="wizard-actions">
+          <button class="btn secondary" id="copyCancelarInt">Cancelar</button>
+          <button class="btn" id="copySalvarInt" data-eps="${esc(eps)}"
+                  data-tinha-imagem="${item?.imagem_base64 ? "1" : ""}">Salvar</button>
+        </div>
+      </div>
+    `;
+  };
+
+  const leitura = (eps, item) => `
+    <div class="dash-bloco aprendizado" style="margin-top:16px">
+      <b>${esc(eps)} — atuação definitiva</b>
+
+      <div style="margin:6px 0 8px">
+        ${item ? chipsCanais(item.canais) : `<span class="muted">Ainda não registrada.</span>`}
+      </div>
+
+      ${
+        item?.copy_whatsapp
+          ? `<p style="white-space:pre-wrap">${esc(item.copy_whatsapp)}</p>`
+          : ""
+      }
+
+      ${
+        item?.imagem_base64
+          ? `<img src="data:${esc(item.imagem_tipo)};base64,${esc(item.imagem_base64)}"
+                  alt="${esc(item.imagem_nome || "Imagem da copy")}"
+                  style="max-width:280px;margin-top:10px;border:1px solid var(--c-rule);border-radius:6px;display:block">`
+          : ""
+      }
+
+      ${
+        item?.atualizado_por
+          ? `<small class="muted" style="display:block;margin-top:8px">Atualizado por ${esc(item.atualizado_por)}</small>`
+          : ""
+      }
+
+      ${
+        podeEditar
+          ? `<button class="v9-link copy-editar-int" data-eps="${esc(eps)}"
+                     style="width:auto;border:0;padding:8px 0 0">
+               ${item ? "Editar canais e copy" : "Preencher canais e copy"} ›
+             </button>`
+          : ""
+      }
+    </div>
+  `;
+
+  return `
+    <div class="panel" style="margin-bottom:16px">
+
+      <h3 style="margin:0 0 4px">Atuação por canal e copy</h3>
+
+      <p class="muted" style="margin:0 0 16px">
+        A sugestão é do Planejamento. A definitiva é de cada EPS e vale sobre a sugestão.
+        EPS e Comercial podem preencher ou atualizar a copy a qualquer momento, inclusive
+        com a campanha em execução.
+      </p>
+
+      ${
+        sugestao
+          ? `
+            <div class="dash-bloco">
+              <b>Sugestão do Planejamento</b>
+              <div style="margin:6px 0 8px">${chipsCanais(sugestao.canais)}</div>
+              ${sugestao.justificativa ? `<p>${esc(sugestao.justificativa)}</p>` : ""}
+            </div>
+          `
+          : `<p class="muted">Sem sugestão registrada.</p>`
+      }
+
+      ${
+        nomesEps
+          .map(eps =>
+            editandoCopyEps === eps
+              ? formulario(eps, atuacaoDe(eps))
+              : leitura(eps, atuacaoDe(eps))
+          )
+          .join("")
+      }
+
+    </div>
+  `;
+}
+
+function bindCopyInterna() {
+  document.querySelectorAll(".copy-editar-int").forEach(botao => {
+    botao.onclick = () => {
+      editandoCopyEps = botao.dataset.eps;
+      copyImagemNova = null;
+      renderDetalhe("eps");
+    };
+  });
+
+  const cancelar = document.getElementById("copyCancelarInt");
+  if (cancelar) {
+    cancelar.onclick = () => {
+      editandoCopyEps = null;
+      copyImagemNova = null;
+      renderDetalhe("eps");
+    };
+  }
+
+  const arquivo = document.getElementById("copyImagemInt");
+  if (arquivo) {
+    arquivo.onchange = () => {
+      const escolhido = arquivo.files?.[0];
+      const previa = document.getElementById("copyImagemPreviaInt");
+
+      if (!escolhido) { copyImagemNova = null; return; }
+
+      if (escolhido.size > 1500000) {
+        previa.innerHTML = `<p class="muted">A imagem passa de 1,5 MB. Escolha outra.</p>`;
+        arquivo.value = "";
+        copyImagemNova = null;
+        return;
+      }
+
+      const leitor = new FileReader();
+      leitor.onload = () => {
+        const dados = String(leitor.result);
+        copyImagemNova = {base64: dados.split(",")[1], nome: escolhido.name, tipo: escolhido.type};
+        previa.innerHTML =
+          `<img src="${dados}" alt="Prévia" style="max-width:220px;margin-top:10px;border:1px solid var(--c-rule);border-radius:6px;display:block">`;
+      };
+      leitor.readAsDataURL(escolhido);
+    };
+  }
+
+  const salvar = document.getElementById("copySalvarInt");
+  if (!salvar) return;
+
+  salvar.onclick = async () => {
+    const eps = salvar.dataset.eps;
+    const codigo = campanhaAtual.campanha.codigo_campanha;
+    const caixa = document.getElementById("copyMsgInt");
+
+    const corpo = {
+      eps,
+      canais: [...document.querySelectorAll(".copyCanalInt:checked")].map(i => i.value),
+      copy_whatsapp: document.getElementById("copyTextoInt").value,
+      manter_imagem: !!salvar.dataset.tinhaImagem && !copyImagemNova
+    };
+
+    if (copyImagemNova) {
+      corpo.imagem_base64 = copyImagemNova.base64;
+      corpo.imagem_nome = copyImagemNova.nome;
+      corpo.imagem_tipo = copyImagemNova.tipo;
+    }
+
+    try {
+      salvar.disabled = true;
+      salvar.textContent = "Salvando...";
+
+      await api(
+        `/api/internal/campaigns/${encodeURIComponent(codigo)}/atuacao-eps`,
+        {
+          method: "PUT",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify(corpo)
+        }
+      );
+
+      campanhaAtual.atuacao = await api(
+        `/api/internal/campaigns/${encodeURIComponent(codigo)}/atuacao`
+      );
+
+      editandoCopyEps = null;
+      copyImagemNova = null;
+      renderDetalhe("eps");
+
+    } catch (erro) {
+      salvar.disabled = false;
+      salvar.textContent = "Salvar";
+      caixa.innerHTML = `<div class="notice error">${esc(erro.message)}</div>`;
+    }
+  };
+}
+
+
 function bindAbrir() {
   document
     .querySelectorAll(
@@ -3098,6 +3888,44 @@ async function abrirCampanha(
       await api(
         `/api/internal/campaigns/${encodeURIComponent(codigo)}`
       );
+
+    /* Atuacao e copy vem de uma chamada propria. Se falhar,
+       o detalhe continua abrindo — e um complemento, nao um
+       pre-requisito da tela.                              */
+    try {
+      campanhaAtual.atuacao =
+        await api(
+          `/api/internal/campaigns/${encodeURIComponent(codigo)}/atuacao`
+        );
+    } catch (erroAtuacao) {
+      campanhaAtual.atuacao = null;
+    }
+
+    /* Diario de bordo: tambem complemento opcional. */
+    try {
+      campanhaAtual.diario =
+        (await api(
+          `/api/internal/campaigns/${encodeURIComponent(codigo)}/diario`
+        )).entradas || [];
+    } catch (erroDiario) {
+      campanhaAtual.diario = [];
+    }
+
+    filtroDiarioEps = "";
+
+    /* Metas por EPS: mesma logica, complemento opcional. */
+    try {
+      campanhaAtual.metas =
+        await api(
+          `/api/internal/campaigns/${encodeURIComponent(codigo)}/metas-eps`
+        );
+    } catch (erroMetas) {
+      campanhaAtual.metas = null;
+    }
+
+    editandoMetasEps = false;
+    editandoObservacao = null;
+    editandoCopyEps = null;
 
     ocultarLoading();
 
@@ -3168,6 +3996,7 @@ function renderDetalhe(
             "eps",
             "kpis",
             "performance",
+            "diario",
             "gaps",
             "evidencias",
             "workflow",
@@ -3178,7 +4007,7 @@ function renderDetalhe(
                 class="${item === tab ? "active" : ""}"
                 data-tab="${item}"
               >
-                ${item === "acoes" ? "PRÓXIMA AÇÃO" : item.toUpperCase()}
+                ${item === "acoes" ? "PRÓXIMA AÇÃO" : item === "diario" ? "DIÁRIO" : item.toUpperCase()}
               </button>
             `
           ).join("")}
@@ -3197,8 +4026,14 @@ function renderDetalhe(
   document
     .getElementById("fecharModal")
     .onclick =
-      () =>
+      () => {
         root.innerHTML = "";
+
+        /* Religa os cliques da tabela. Barato, e garante
+           que a lista continue respondendo depois de o
+           modal sair de cena.                            */
+        bindAbrir();
+      };
 
   document
     .querySelectorAll("[data-tab]")
@@ -3210,6 +4045,33 @@ function renderDetalhe(
               botao.dataset.tab
             )
     );
+
+  bindAcompanhamentoInterno();
+  bindFunilEncerramento();
+  bindMetasEps();
+  bindObservacoesEps();
+  bindCopyInterna();
+
+  document
+    .querySelectorAll(".flow-step.clicavel[data-tab]")
+    .forEach(etapa => {
+      etapa.onclick = () => renderDetalhe(etapa.dataset.tab);
+      etapa.onkeydown = evento => {
+        if (evento.key === "Enter" || evento.key === " ") {
+          evento.preventDefault();
+          renderDetalhe(etapa.dataset.tab);
+        }
+      };
+    });
+
+  document
+    .querySelectorAll(".diario-filtro [data-eps]")
+    .forEach(botao => {
+      botao.onclick = () => {
+        filtroDiarioEps = botao.dataset.eps;
+        renderDetalhe("diario");
+      };
+    });
 
   const fluxoCta =
     document.getElementById(
@@ -3231,12 +4093,445 @@ function renderDetalhe(
   );
 }
 
+/* ==========================================================
+   METAS POR EPS — DETALHE DA CAMPANHA
+   Meta, realizado e atingimento de cada EPS, com o total da
+   acao (soma das metas x soma dos realizados).
+========================================================== */
+
+let editandoMetasEps = false;
+
+const FONTE_REALIZADO = {
+  FUNIL_PLANEJAMENTO: "Apurado pelo Planejamento",
+  ENCERRAMENTO_EPS: "Encerramento da EPS",
+  ACOMPANHAMENTO: "Acompanhamento diário"
+};
+
+function formatarNumeroMeta(valor) {
+  return valor === null || valor === undefined
+    ? "—"
+    : Number(valor).toLocaleString("pt-BR", {maximumFractionDigits: 1});
+}
+
+function formatarAtingimento(valor) {
+  if (valor === null || valor === undefined) return "—";
+
+  const classe =
+    valor >= 100 ? "neutral" : valor >= 70 ? "attention" : "critical";
+
+  return `<span class="v9-status-pill ${classe}">${String(valor).replace(".", ",")}%</span>`;
+}
+
+function painelMetasEps(d) {
+  const metas = d.metas;
+
+  if (!metas || !(metas.por_eps || []).length) return "";
+
+  const podeEditar = perfilPode(["PLANEJAMENTO", "ADMIN"]);
+  const unidade =
+    metas.base === "MATRICULAS" ? "Matrículas"
+    : metas.base === "VENDAS" ? "Vendas"
+    : null;
+
+  if (editandoMetasEps) {
+    return `
+      <section class="panel">
+        <h2>Metas por EPS</h2>
+        <p class="muted">
+          Tudo opcional. Cada EPS vê apenas a própria meta no portal dela.
+          O total da ação é a soma.
+        </p>
+
+        <div style="max-width:320px;margin:14px 0">
+          <label>Meta medida em</label>
+          <select id="metaBaseEdit">
+            <option value="">Sem meta</option>
+            <option value="MATRICULAS" ${metas.base === "MATRICULAS" ? "selected" : ""}>Matrículas</option>
+            <option value="VENDAS" ${metas.base === "VENDAS" ? "selected" : ""}>Vendas</option>
+          </select>
+        </div>
+
+        <div class="v9-table-scroll">
+          <table class="v9-table">
+            <thead><tr><th>EPS</th><th>Meta</th><th>Mailing previsto</th></tr></thead>
+            <tbody>
+              ${metas.por_eps.map(item => `
+                <tr>
+                  <td><strong>${esc(item.eps)}</strong></td>
+                  <td>
+                    <input class="meta-eps-edit" data-eps="${esc(item.eps)}"
+                           type="text" inputmode="numeric" placeholder="ex.: 3.004"
+                           value="${esc(item.meta != null ? Number(item.meta).toLocaleString("pt-BR") : "")}">
+                  </td>
+                  <td>
+                    <input class="mailing-eps-edit" data-eps="${esc(item.eps)}"
+                           type="number" min="0" step="1"
+                           value="${esc(item.mailing_previsto ?? "")}">
+                  </td>
+                </tr>
+              `).join("")}
+            </tbody>
+          </table>
+        </div>
+
+        <div id="metasMsg"></div>
+
+        <div class="wizard-actions">
+          <button class="btn secondary" id="metasCancelar">Cancelar</button>
+          <button class="btn" id="metasSalvar">Salvar metas</button>
+        </div>
+      </section>
+    `;
+  }
+
+  const linhas = metas.por_eps.map(item => `
+    <tr>
+      <td><strong>${esc(item.eps)}</strong></td>
+      <td>${unidade ? formatarNumeroMeta(item.meta) : "—"}</td>
+      <td>${unidade ? formatarNumeroMeta(item.valor_realizado) : "—"}</td>
+      <td>${unidade && item.meta ? formatarAtingimento(item.atingimento) : "—"}</td>
+      <td>${formatarNumeroMeta(item.mailing_previsto)}</td>
+      <td><span class="muted">${esc(FONTE_REALIZADO[item.fonte] || "Sem registro")}</span></td>
+    </tr>
+  `).join("");
+
+  const total = metas.total || {};
+
+  return `
+    <section class="panel">
+      <div class="notification-toolbar" style="margin-bottom:6px">
+        <div>
+          <h2>Metas por EPS</h2>
+          <p class="muted">
+            ${
+              metas.tem_meta
+                ? `Meta medida em ${esc(unidade.toLowerCase())}. O atingimento total soma o realizado das EPS com meta e compara com a soma das metas.`
+                : "Esta ação ainda não tem meta definida."
+            }
+          </p>
+        </div>
+        ${
+          podeEditar
+            ? `<div class="notification-actions">
+                 <button class="btn secondary" id="metasEditar">
+                   ${metas.tem_meta ? "Editar metas" : "Definir metas"}
+                 </button>
+               </div>`
+            : ""
+        }
+      </div>
+
+      <div class="v9-table-scroll">
+        <table class="v9-table">
+          <thead>
+            <tr>
+              <th>EPS</th>
+              <th>Meta${unidade ? ` (${esc(unidade.toLowerCase())})` : ""}</th>
+              <th>Realizado</th>
+              <th>Atingimento</th>
+              <th>Mailing previsto</th>
+              <th>Origem do realizado</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${linhas}
+            ${
+              metas.tem_meta && metas.por_eps.length > 1
+                ? `<tr>
+                     <td><strong>Total da ação</strong></td>
+                     <td><strong>${formatarNumeroMeta(total.meta)}</strong></td>
+                     <td><strong>${formatarNumeroMeta(total.realizado)}</strong></td>
+                     <td>${formatarAtingimento(total.atingimento)}</td>
+                     <td></td><td></td>
+                   </tr>`
+                : ""
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+  `;
+}
+
+function bindMetasEps() {
+  const editar = document.getElementById("metasEditar");
+
+  if (editar) {
+    editar.onclick = () => {
+      editandoMetasEps = true;
+      renderDetalhe("eps");
+    };
+  }
+
+  const cancelar = document.getElementById("metasCancelar");
+
+  if (cancelar) {
+    cancelar.onclick = () => {
+      editandoMetasEps = false;
+      renderDetalhe("eps");
+    };
+  }
+
+  const salvar = document.getElementById("metasSalvar");
+
+  if (!salvar) return;
+
+  salvar.onclick = async () => {
+    const lerCampos = seletor => {
+      const resultado = {};
+
+      /* Aceita o numero como se escreve no Brasil: "3.004" e tres
+         mil e quatro (ponto = milhar), "2,5" e dois e meio. Antes,
+         "3.004" virava 3,004 e a meta ficava em 3.             */
+      document.querySelectorAll(seletor).forEach(campo => {
+        const texto = String(campo.value || "").trim().replace(/\s/g, "");
+        resultado[campo.dataset.eps] =
+          texto === "" ? null : Number(texto.replace(/\./g, "").replace(",", "."));
+      });
+
+      return resultado;
+    };
+
+    const base = document.getElementById("metaBaseEdit").value || null;
+    const metas = lerCampos(".meta-eps-edit");
+    const mailing = lerCampos(".mailing-eps-edit");
+    const caixa = document.getElementById("metasMsg");
+
+    if (!base && Object.values(metas).some(v => v !== null)) {
+      caixa.innerHTML = `<div class="notice error">Escolha se a meta é medida em Matrículas ou em Vendas.</div>`;
+      return;
+    }
+
+    try {
+      salvar.disabled = true;
+      salvar.textContent = "Salvando...";
+
+      campanhaAtual.metas = await api(
+        `/api/internal/campaigns/${encodeURIComponent(campanhaAtual.campanha.codigo_campanha)}/metas-eps`,
+        {
+          method: "PUT",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({meta_base: base, metas: base ? metas : {}, mailing})
+        }
+      );
+
+      editandoMetasEps = false;
+      renderDetalhe("eps");
+
+    } catch (erro) {
+      salvar.disabled = false;
+      salvar.textContent = "Salvar metas";
+      caixa.innerHTML = `<div class="notice error">${esc(erro.message)}</div>`;
+    }
+  };
+}
+
+
+/* ==========================================================
+   OBSERVACOES POR EPS — DETALHE DA CAMPANHA
+   Cada EPS tem a sua observacao do Planejamento e a sua do
+   Comercial. A EPS so enxerga as dela. Cada perfil edita a
+   propria; o Admin edita as duas.
+========================================================== */
+
+let editandoObservacao = null;
+
+function observacaoDaEps(eps, campo) {
+  const item =
+    (campanhaAtual?.metas?.por_eps || [])
+      .find(x => x.eps === String(eps || "").toUpperCase());
+
+  return item?.[campo] || "";
+}
+
+function painelObservacoesEps(d) {
+  const lista = d.metas?.por_eps || [];
+
+  if (!lista.length) return "";
+
+  const podePlan = perfilPode(["PLANEJAMENTO", "ADMIN"]);
+  const podeCom = perfilPode(["COMERCIAL", "ADMIN"]);
+
+  const bloco = (item, tipo, rotulo, campo, pode) => {
+    const texto = item[campo] || "";
+    const editando =
+      editandoObservacao
+      && editandoObservacao.eps === item.eps
+      && editandoObservacao.tipo === tipo;
+
+    if (editando) {
+      return `
+        <div class="dash-bloco">
+          <b>${esc(rotulo)}</b>
+          <textarea id="obsEdicao" style="min-height:140px">${esc(texto)}</textarea>
+          <div id="obsMsg"></div>
+          <div class="wizard-actions">
+            <button class="btn secondary" id="obsCancelar">Cancelar</button>
+            <button class="btn" id="obsSalvar">Salvar</button>
+          </div>
+        </div>
+      `;
+    }
+
+    return `
+      <div class="dash-bloco">
+        <b>${esc(rotulo)}</b>
+        <p style="white-space:pre-wrap">${texto ? esc(texto) : `<span class="muted">Sem observação.</span>`}</p>
+        ${
+          pode
+            ? `<button class="v9-link obs-editar" style="width:auto;border:0;padding:6px 0 0"
+                       data-eps="${esc(item.eps)}" data-tipo="${tipo}">
+                 ${texto ? "Editar" : "Adicionar"} ›
+               </button>`
+            : ""
+        }
+      </div>
+    `;
+  };
+
+  return `
+    <section class="panel">
+      <h2>Observações por EPS</h2>
+      <p class="muted">
+        Orientações específicas de cada EPS, como faixas de incentivo e gatilhos.
+        Cada EPS vê só as dela, em destaque ao abrir a campanha.
+      </p>
+
+      <div class="dash-aprendizados" style="margin-top:14px">
+        ${lista.map(item => `
+          <article class="dash-aprendizado">
+            <div class="dash-aprendizado-topo">
+              <strong>${esc(item.eps)}</strong>
+            </div>
+            ${bloco(item, "PLANEJAMENTO", "Do Planejamento", "observacao_planejamento", podePlan)}
+            ${bloco(item, "COMERCIAL", "Do Comercial", "observacao_comercial", podeCom)}
+          </article>
+        `).join("")}
+      </div>
+    </section>
+  `;
+}
+
+function bindObservacoesEps() {
+  document.querySelectorAll(".obs-editar").forEach(botao => {
+    botao.onclick = () => {
+      editandoObservacao = {eps: botao.dataset.eps, tipo: botao.dataset.tipo};
+      renderDetalhe("eps");
+      document.getElementById("obsEdicao")?.focus();
+    };
+  });
+
+  const cancelar = document.getElementById("obsCancelar");
+
+  if (cancelar) {
+    cancelar.onclick = () => {
+      editandoObservacao = null;
+      renderDetalhe("eps");
+    };
+  }
+
+  const salvar = document.getElementById("obsSalvar");
+
+  if (!salvar) return;
+
+  salvar.onclick = async () => {
+    const {eps, tipo} = editandoObservacao;
+    const texto = document.getElementById("obsEdicao").value.trim();
+    const codigo = campanhaAtual.campanha.codigo_campanha;
+
+    try {
+      salvar.disabled = true;
+      salvar.textContent = "Salvando...";
+
+      await api(
+        `/api/internal/campaigns/${encodeURIComponent(codigo)}/observacoes-eps`,
+        {
+          method: "PUT",
+          headers: {"Content-Type": "application/json"},
+          body: JSON.stringify({tipo, observacoes: {[eps]: texto}})
+        }
+      );
+
+      campanhaAtual.metas = await api(
+        `/api/internal/campaigns/${encodeURIComponent(codigo)}/metas-eps`
+      );
+
+      editandoObservacao = null;
+      renderDetalhe("eps");
+
+    } catch (erro) {
+      salvar.disabled = false;
+      salvar.textContent = "Salvar";
+      document.getElementById("obsMsg").innerHTML =
+        `<div class="notice error">${esc(erro.message)}</div>`;
+    }
+  };
+}
+
+
+let filtroDiarioEps = "";
+
+function formatarDataDiario(texto) {
+  if (!texto) return "";
+  const [ano, mes, dia] = String(texto).slice(0, 10).split("-");
+  return dia && mes ? `${dia}/${mes}/${ano}` : texto;
+}
+
+/* Diario de bordo da campanha: o que EPS e EduNova registraram
+   em "Como foi o periodo?", com filtro por EPS. */
+function diarioHtml(d) {
+  const todas = d.diario || [];
+  const nomes = [...new Set(todas.map(item => item.eps))].sort();
+  const lista = filtroDiarioEps
+    ? todas.filter(item => item.eps === filtroDiarioEps)
+    : todas;
+
+  return `
+    <section class="panel">
+      <h2>Diário de bordo</h2>
+      <p class="muted">
+        Impactos, dificuldades e benefícios registrados dia a dia pelas EPS e pela EduNova.
+        A EPS vê as entradas dela no portal; aqui aparecem todas.
+      </p>
+
+      ${
+        nomes.length > 1
+          ? `<div class="diario-filtro">
+               <button class="v10-filtro ${filtroDiarioEps ? "" : "ativo"}" data-eps="">Todas as EPS</button>
+               ${nomes.map(nome => `
+                 <button class="v10-filtro ${filtroDiarioEps === nome ? "ativo" : ""}" data-eps="${esc(nome)}">${esc(nome)}</button>
+               `).join("")}
+             </div>`
+          : ""
+      }
+
+      ${
+        lista.length
+          ? lista.map(item => `
+              <article class="diario-item ${item.origem === "EDUNOVA" ? "edunova" : ""}">
+                <header>
+                  <strong>${esc(formatarDataDiario(item.data))} · ${esc(item.eps)}</strong>
+                  <span>${item.origem === "EDUNOVA" ? "EduNova" : "EPS"}${item.autor ? " · " + esc(item.autor) : ""}</span>
+                </header>
+                <p>${esc(item.texto)}</p>
+              </article>
+            `).join("")
+          : `<div class="notice">Nenhum registro no diário${filtroDiarioEps ? " desta EPS" : ""} ainda.</div>`
+      }
+    </section>
+  `;
+}
+
 function conteudoTab(tab) {
   const d =
     campanhaAtual;
 
   const c =
     d.campanha;
+
+  if (tab === "diario") {
+    return diarioHtml(d);
+  }
 
   if (
     tab === "resumo"
@@ -3256,6 +4551,7 @@ function conteudoTab(tab) {
           <strong style="font-size:17px">
             ${esc(c.tipo_acao || "-")}
           </strong>
+          ${rotuloSubtipoAcao(c) ? `<small>${esc(rotuloSubtipoAcao(c))}</small>` : ""}
         </div>
 
         <div class="kpi">
@@ -3306,6 +4602,12 @@ function conteudoTab(tab) {
     tab === "eps"
   ) {
     return `
+      ${painelMetasEps(d)}
+
+      ${painelObservacoesEps(d)}
+
+      ${painelAtuacao(d)}
+
       <div class="cards">
 
         ${
@@ -3391,10 +4693,112 @@ function conteudoTab(tab) {
   if (
     tab === "performance"
   ) {
-    return tabela(
+    /* O time interno tambem registra o andamento diario.
+       E opcional e nao substitui o que a EPS informa: os
+       dois ficam no historico, identificados pela origem. */
+    const podeRegistrar =
+      perfilPode(["PLANEJAMENTO", "COMERCIAL", "ADMIN"]);
+
+    const epsDaCampanha =
+      (d.eps || [])
+        .filter(item => item.liberada_para_eps)
+        .map(item => item.eps);
+
+    const formulario =
+      podeRegistrar && epsDaCampanha.length
+        ? `
+          <div class="panel" style="margin-bottom:16px">
+
+            <h3 style="margin:0 0 4px">
+              Registrar acompanhamento
+            </h3>
+
+            <p class="muted" style="margin:0 0 16px">
+              Preenchimento opcional. Informe o que você
+              tiver do período — nada aqui é obrigatório.
+            </p>
+
+            <div class="grid2">
+
+              <div>
+                <label>Data *</label>
+                <input
+                  id="acData"
+                  type="date"
+                  value="${new Date().toISOString().slice(0,10)}"
+                >
+              </div>
+
+              <div>
+                <label>EPS *</label>
+                <select id="acEps">
+                  ${
+                    epsDaCampanha
+                      .map(
+                        eps =>
+                          `<option value="${esc(eps)}">${esc(eps)}</option>`
+                      )
+                      .join("")
+                  }
+                </select>
+              </div>
+
+              <div>
+                <label>Mailing trabalhado</label>
+                <input id="acTrabalhado" type="number" min="0">
+              </div>
+
+              <div>
+                <label>Tentativas</label>
+                <input id="acTentativas" type="number" min="0">
+              </div>
+
+              <div>
+                <label>Contatos (alô)</label>
+                <input id="acContatos" type="number" min="0">
+              </div>
+
+              <div>
+                <label>Efetivos</label>
+                <input id="acProdutivos" type="number" min="0">
+              </div>
+
+              <div>
+                <label>Vendas</label>
+                <input id="acVendas" type="number" min="0">
+              </div>
+
+              <div>
+                <label>Matrículas</label>
+                <input id="acMatriculas" type="number" min="0">
+              </div>
+
+              <div class="full">
+                <label>Observação do período</label>
+                <textarea
+                  id="acObs"
+                  placeholder="Ex.: atraso na entrega da base; mudança de abordagem a partir de terça."
+                ></textarea>
+              </div>
+
+              <div class="full">
+                <button class="btn" id="salvarAcompanhamento">
+                  Salvar acompanhamento
+                </button>
+                <span id="acMsg" class="muted"></span>
+              </div>
+
+            </div>
+
+          </div>
+        `
+        : "";
+
+    return formulario + tabela(
       [
         "Data",
         "EPS",
+        "Origem",
         "Tentativas",
         "Contatos",
         "Vendas",
@@ -3406,6 +4810,7 @@ function conteudoTab(tab) {
         p => [
           p.data_referencia,
           p.eps,
+          p.origem ?? "EPS",
           p.tentativas_disparos ?? "-",
           p.contatos_alo ?? "-",
           p.vendas ?? "-",
@@ -3627,9 +5032,15 @@ function acoesHtml(
             O Planejamento concluiu o cadastro.
             A campanha seguirá para validação Comercial.
           </p>
-          <button class="btn btn-lg" id="enviarComercial">
-            Enviar para Comercial ›
-          </button>
+          ${
+            perfilPode(["PLANEJAMENTO", "ADMIN"])
+              ? `<button class="btn btn-lg" id="enviarComercial">
+                   Enviar para Comercial ›
+                 </button>`
+              : `<p class="muted">
+                   O envio ao Comercial e feito pelo Planejamento.
+                 </p>`
+          }
         </div>
       </div>
     `;
@@ -3663,7 +5074,9 @@ function acoesHtml(
 
           <textarea id="vcObs"></textarea>
 
-          <button class="btn btn-lg" id="validarComercial">
+          <button class="btn btn-lg" id="validarComercial" ${
+            perfilPode(["COMERCIAL", "ADMIN"]) ? "" : "disabled"
+          }>
             Validar e avançar ›
           </button>
         </div>
@@ -3697,27 +5110,33 @@ function acoesHtml(
                     pendentes
                       .map(
                         item => `
-                          <label class="choice-card">
-                            <input
-                              class="eps-release"
-                              type="checkbox"
-                              value="${esc(item.eps)}"
-                              checked
-                            >
-                            <strong>${esc(item.eps)}</strong>
-                          </label>
+                          <div class="dynamic-card" style="margin:0">
+                            <label class="choice-card" style="border:0;padding:0">
+                              <input
+                                class="eps-release"
+                                type="checkbox"
+                                value="${esc(item.eps)}"
+                                checked
+                              >
+                              <strong>${esc(item.eps)}</strong>
+                            </label>
+
+                            <label style="margin-top:10px">
+                              Observação do Comercial para a ${esc(item.eps)}
+                              <span class="optional-label">só esta EPS vê</span>
+                            </label>
+
+                            <textarea
+                              class="obs-release"
+                              data-eps="${esc(item.eps)}"
+                              placeholder="Ex.: orientação específica, gatilhos ou condições desta EPS"
+                            >${esc(observacaoDaEps(item.eps, "observacao_comercial"))}</textarea>
+                          </div>
                         `
                       )
                       .join("")
                   }
                 </div>
-
-                <label>
-                  Mensagem para a EPS
-                  <span class="optional-label">opcional</span>
-                </label>
-
-                <textarea id="relObs"></textarea>
 
                 <button class="btn btn-lg" id="liberarEPS">
                   Liberar EPS selecionadas ›
@@ -3813,6 +5232,56 @@ function acoesHtml(
             </div>
 
             <div class="full">
+              <label>Como foi esta campanha? *</label>
+
+              <select id="edunovaClassificacao">
+                <option value="">Selecione</option>
+                <option value="SUCESSO">Sucesso</option>
+                <option value="OPORTUNIDADE_MELHORIA">Oportunidade de melhoria</option>
+                <option value="SEM_SUCESSO">Sem sucesso</option>
+              </select>
+            </div>
+
+            <div class="full">
+              <details class="advanced-details" open>
+
+                <summary>
+                  Funil por EPS
+                  <span>opcional</span>
+                </summary>
+
+                <div class="advanced-body">
+
+                  <p class="muted" style="margin:0 0 14px">
+                    Preencha o funil de cada EPS com o que existir.
+                    Nem toda ação tem funil completo, e algumas
+                    param na venda. O total da ação é a soma das
+                    EPS, e os percentuais são calculados a partir
+                    dos números.
+                  </p>
+
+                  ${blocosFunilPorEps(liberadas.length ? liberadas : eps)}
+
+                  <div
+                    id="funIndicadores"
+                    class="review-strip"
+                    style="display:none"
+                  ></div>
+
+                  <div class="full" style="margin-top:14px">
+                    <label>Análise do resultado</label>
+                    <textarea
+                      id="funAnalise"
+                      placeholder="O que os números não contam: contexto, fatores externos, o que explica o desempenho."
+                    ></textarea>
+                  </div>
+
+                </div>
+
+              </details>
+            </div>
+
+            <div class="full">
               <label class="confirm-card">
                 <input id="edunovaConfirm" type="checkbox">
                 <span>
@@ -3826,9 +5295,16 @@ function acoesHtml(
             </div>
 
             <div class="full">
-              <button class="btn btn-lg" id="encerrarEduNova">
-                Encerrar campanha ›
-              </button>
+              ${
+                perfilPode(["PLANEJAMENTO", "ADMIN"])
+                  ? `<button class="btn btn-lg" id="encerrarEduNova">
+                       Encerrar campanha ›
+                     </button>`
+                  : `<p class="muted">
+                       O encerramento e a apuracao de resultado
+                       sao conduzidos pelo Planejamento.
+                     </p>`
+              }
             </div>
 
           </div>
@@ -4019,17 +5495,36 @@ function bindTab(
             selecionadas,
 
           observacao_handoff:
-            document
-              .getElementById(
-                "relObs"
-              )
-              .value ||
             null
         };
+
+        /* Observacao do Comercial de cada EPS selecionada.
+           Gravada antes da liberacao, para ja estar la
+           quando a EPS abrir a campanha.                  */
+        const observacoes = {};
+
+        document
+          .querySelectorAll(".obs-release")
+          .forEach(campo => {
+            if (selecionadas.includes(campo.dataset.eps)) {
+              observacoes[campo.dataset.eps] = campo.value.trim();
+            }
+          });
 
         try {
           liberar.disabled = true;
           liberar.textContent = "Liberando...";
+
+          if (Object.values(observacoes).some(Boolean)) {
+            await api(
+              `/api/internal/campaigns/${encodeURIComponent(c.codigo_campanha)}/observacoes-eps`,
+              {
+                method: "PUT",
+                headers: {"Content-Type": "application/json"},
+                body: JSON.stringify({tipo: "COMERCIAL", observacoes})
+              }
+            );
+          }
 
           await api(
             `/api/internal/campaigns/${encodeURIComponent(c.codigo_campanha)}/release-eps`,
@@ -4120,6 +5615,25 @@ function bindTab(
             )
             .checked;
 
+        const classificacao =
+          document
+            .getElementById(
+              "edunovaClassificacao"
+            )
+            .value;
+
+        /* Campo vazio vira null: o backend ignora o que nao
+           foi informado, em vez de gravar zero — que seria
+           uma informacao falsa.                           */
+        const funilCampo = id => {
+          const valor =
+            document.getElementById(id)?.value;
+
+          return valor === "" || valor === undefined
+            ? null
+            : valor;
+        };
+
         if (
           !decisao
         ) {
@@ -4134,6 +5648,15 @@ function bindTab(
         ) {
           mostrarAcaoErro(
             "Informe o resumo do resultado."
+          );
+          return;
+        }
+
+        if (
+          !classificacao
+        ) {
+          mostrarAcaoErro(
+            "Selecione como foi esta campanha."
           );
           return;
         }
@@ -4178,7 +5701,22 @@ function bindTab(
                 JSON.stringify({
                   decisao,
                   resumo,
-                  aprendizados
+                  aprendizados,
+
+                  classificacao_resultado:
+                    classificacao || null,
+
+                  /* Funil de cada EPS. O servidor grava um
+                     por um e calcula o consolidado da acao
+                     como a soma deles.                    */
+                  funil_eps:
+                    lerFunilPorEps(),
+
+                  analise_resultado:
+                    document
+                      .getElementById("funAnalise")
+                      ?.value
+                      ?.trim() || null
                 })
             }
           );
@@ -4231,6 +5769,24 @@ async function atualizarDetalhe(
       `/api/internal/campaigns/${encodeURIComponent(codigo)}`
     );
 
+  /* Complementos (copy, metas e diario) vem de chamadas
+     proprias: sem recarrega-los, sumiam da tela depois de
+     qualquer acao no detalhe. */
+  const [atuacao, metas, diario] = await Promise.allSettled([
+    api(`/api/internal/campaigns/${encodeURIComponent(codigo)}/atuacao`),
+    api(`/api/internal/campaigns/${encodeURIComponent(codigo)}/metas-eps`),
+    api(`/api/internal/campaigns/${encodeURIComponent(codigo)}/diario`)
+  ]);
+
+  campanhaAtual.atuacao =
+    atuacao.status === "fulfilled" ? atuacao.value : null;
+
+  campanhaAtual.metas =
+    metas.status === "fulfilled" ? metas.value : null;
+
+  campanhaAtual.diario =
+    diario.status === "fulfilled" ? (diario.value.entradas || []) : [];
+
   renderDetalhe(
     tab
   );
@@ -4241,6 +5797,14 @@ async function atualizarDetalhe(
 
 
 function abrirCadastroMVP() {
+
+  if (!perfilPode(["PLANEJAMENTO", "ADMIN"])) {
+    alert(
+      "O cadastro de campanhas e feito pelo Planejamento."
+    );
+    return;
+  }
+
   window.campanhaV5 = {
     etapa: 1,
     dados: {
@@ -4394,6 +5958,16 @@ function salvarCadastroV5() {
     d.tipo_acao =
       valorCadastro("cvTipo");
 
+    d.subtipo_acao =
+      d.tipo_acao === "INCENTIVO"
+        ? null
+        : (valorCadastro("cvSubtipo") || null);
+
+    d.subtipo_acao_outro =
+      d.subtipo_acao === "OUTROS"
+        ? (valorCadastro("cvSubtipoOutro") || null)
+        : null;
+
     d.objetivo_campanha =
       valorCadastro("cvObjetivo");
 
@@ -4443,6 +6017,20 @@ function salvarCadastroV5() {
     d.responsavel_comercial =
       valorCadastro("cvResponsavel");
 
+    const temMailing =
+      document.getElementById("cvTemMailing");
+
+    if (temMailing) {
+      d.tem_mailing = temMailing.checked;
+
+      d.atuacao_canais =
+        [...document.querySelectorAll(".cvCanal:checked")]
+          .map(item => item.value);
+
+      d.atuacao_justificativa =
+        valorCadastro("cvAtuacaoJustificativa");
+    }
+
     d.detalhe_execucao =
       valorCadastro("cvDetalheExecucao");
   }
@@ -4453,8 +6041,29 @@ function salvarCadastroV5() {
     d.nome_kpi =
       valorCadastro("cvKpi");
 
+    /* Meta por EPS: opcional. A base diz se o atingimento
+       e medido em matriculas ou em vendas. A meta do KPI
+       principal passa a ser a soma das metas das EPS.    */
+    d.meta_base =
+      valorCadastro("cvMetaBase") || null;
+
+    d.metas_eps = {};
+    d.mailing_eps = {};
+    d.obs_eps = {};
+
+    (d.eps || []).forEach(eps => {
+      d.metas_eps[eps] = numeroCadastro(`cvMetaEps-${eps}`);
+      d.mailing_eps[eps] = numeroCadastro(`cvMailingEps-${eps}`);
+      d.obs_eps[eps] = valorCadastro(`cvObsEps-${eps}`);
+    });
+
+    const somaMetas =
+      Object.values(d.metas_eps)
+        .filter(valor => valor !== null && Number.isFinite(valor))
+        .reduce((a, b) => a + b, 0);
+
     d.meta_valor =
-      numeroCadastro("cvMeta");
+      d.meta_base && somaMetas > 0 ? somaMetas : null;
 
     d.unidade_medida =
       valorCadastro("cvUnidadeOutro") ||
@@ -4517,6 +6126,38 @@ function validarCadastroV5() {
     ) {
       erroCadastroV5(
         "Informe o nome da campanha."
+      );
+      return false;
+    }
+
+    if (
+      d.tipo_acao !== "INCENTIVO" &&
+      !d.subtipo_acao
+    ) {
+      erroCadastroV5(
+        "Escolha o subtipo da ação comercial."
+      );
+      return false;
+    }
+
+    if (
+      d.subtipo_acao === "OUTROS" &&
+      !d.subtipo_acao_outro
+    ) {
+      erroCadastroV5(
+        "Descreva o subtipo da ação comercial."
+      );
+      return false;
+    }
+
+    /* Mesmo limite do servidor (3 a 200 caracteres), para o
+       erro aparecer aqui e nao so no fim do cadastro.     */
+    if (
+      d.nome_campanha.length < 3 ||
+      d.nome_campanha.length > 200
+    ) {
+      erroCadastroV5(
+        "O nome da campanha precisa ter entre 3 e 200 caracteres."
       );
       return false;
     }
@@ -4616,12 +6257,18 @@ function validarCadastroV5() {
     if (
       d.produto ===
         "POS_GRADUACAO" &&
-      d.frente_pos ===
-        "7_MINUTOS" &&
+      (
+        d.frente_pos ===
+          "7_MINUTOS" ||
+        d.frente_pos ===
+          "TODAS"
+      ) &&
       !d.modalidade
     ) {
       erroCadastroV5(
-        "7 Minutos exige modalidade."
+        d.frente_pos === "TODAS"
+          ? "Todas as frentes inclui 7 Minutos, que exige modalidade."
+          : "7 Minutos exige modalidade."
       );
       return false;
     }
@@ -4634,6 +6281,26 @@ function validarCadastroV5() {
       erroCadastroV5(
         "Descreva o outro supercanal."
       );
+      return false;
+    }
+  }
+
+  if (s.etapa === 3) {
+    const temMetaInformada =
+      Object.values(d.metas_eps || {})
+        .some(valor => valor !== null && valor !== undefined);
+
+    const negativo =
+      [...Object.values(d.metas_eps || {}), ...Object.values(d.mailing_eps || {})]
+        .some(valor => valor !== null && valor !== undefined && (valor < 0 || !Number.isFinite(valor)));
+
+    if (negativo) {
+      erroCadastroV5("Meta e mailing previsto precisam ser números positivos.");
+      return false;
+    }
+
+    if (temMetaInformada && !d.meta_base) {
+      erroCadastroV5("Escolha se a meta é medida em Matrículas ou em Vendas.");
       return false;
     }
   }
@@ -4739,6 +6406,8 @@ function renderCadastroV5() {
   ) {
     body.innerHTML =
       cadastroEtapa3V5();
+
+    atualizarMetaCadastroV5();
   }
 
   document
@@ -4764,6 +6433,34 @@ function renderCadastroV5() {
       "hidden",
       s.etapa !== 3
     );
+}
+
+
+/* Subtipos de ação comercial (só para tipo COMERCIAL). */
+const SUBTIPOS_ACAO = {
+  TROCA_PRECOS: "Troca de preços",
+  REPIQUE_BASE: "Repique de base",
+  AGING: "Aging",
+  DESCONTO: "Desconto",
+  OUTROS: "Outros"
+};
+
+function rotuloSubtipoAcao(c) {
+  if (!c || c.tipo_acao === "INCENTIVO" || !c.subtipo_acao) return "";
+  return c.subtipo_acao === "OUTROS"
+    ? `Outros${c.subtipo_acao_outro ? ": " + c.subtipo_acao_outro : ""}`
+    : (SUBTIPOS_ACAO[c.subtipo_acao] || c.subtipo_acao);
+}
+
+function alternarSubtipoV5() {
+  const tipo = document.getElementById("cvTipo");
+  const subtipo = document.getElementById("cvSubtipo");
+  const caixa = document.getElementById("cvSubtipoCaixa");
+  const outro = document.getElementById("cvSubtipoOutroCaixa");
+  const comercial = tipo && tipo.value !== "INCENTIVO";
+
+  if (caixa) caixa.style.display = comercial ? "" : "none";
+  if (outro) outro.style.display = comercial && subtipo && subtipo.value === "OUTROS" ? "" : "none";
 }
 
 
@@ -4796,7 +6493,7 @@ function cadastroEtapa1V5() {
 
         <div>
           <label>Tipo *</label>
-          <select id="cvTipo">
+          <select id="cvTipo" onchange="alternarSubtipoV5()">
             <option
               value="COMERCIAL"
               ${d.tipo_acao !== "INCENTIVO" ? "selected" : ""}
@@ -4813,7 +6510,29 @@ function cadastroEtapa1V5() {
           </select>
         </div>
 
-        <div></div>
+        <div id="cvSubtipoCaixa" style="${d.tipo_acao === "INCENTIVO" ? "display:none" : ""}">
+          <label>Subtipo da ação comercial *</label>
+          <select id="cvSubtipo" onchange="alternarSubtipoV5()">
+            <option value="">Selecione</option>
+            ${Object.entries(SUBTIPOS_ACAO).map(([codigo, rotulo]) => `
+              <option value="${codigo}" ${d.subtipo_acao === codigo ? "selected" : ""}>${rotulo}</option>
+            `).join("")}
+          </select>
+        </div>
+
+        <div
+          id="cvSubtipoOutroCaixa"
+          class="full"
+          style="${d.tipo_acao !== "INCENTIVO" && d.subtipo_acao === "OUTROS" ? "" : "display:none"}"
+        >
+          <label>Qual subtipo? *</label>
+          <input
+            id="cvSubtipoOutro"
+            maxlength="120"
+            value="${esc(d.subtipo_acao_outro || "")}"
+            placeholder="Descreva o tipo de ação comercial"
+          >
+        </div>
 
         <div class="full">
           <label>Objetivo *</label>
@@ -4901,6 +6620,7 @@ function cadastroEtapa2V5() {
             <option value="MIDIA" ${d.supercanal === "MIDIA" ? "selected" : ""}>Mídia</option>
             <option value="HUNTER" ${d.supercanal === "HUNTER" ? "selected" : ""}>Hunter</option>
             <option value="NOVOS_CANAIS" ${d.supercanal === "NOVOS_CANAIS" ? "selected" : ""}>Novos Canais</option>
+            <option value="TODOS" ${d.supercanal === "TODOS" ? "selected" : ""}>Todos os supercanais</option>
             <option value="OUTROS" ${d.supercanal === "OUTROS" ? "selected" : ""}>Outros</option>
           </select>
         </div>
@@ -4915,6 +6635,7 @@ function cadastroEtapa2V5() {
             <option value="RECEPTIVO" ${d.frente_pos === "RECEPTIVO" ? "selected" : ""}>Receptivo</option>
             <option value="EGRESSOS" ${d.frente_pos === "EGRESSOS" ? "selected" : ""}>Egressos</option>
             <option value="7_MINUTOS" ${d.frente_pos === "7_MINUTOS" ? "selected" : ""}>7 Minutos</option>
+            <option value="TODAS" ${d.frente_pos === "TODAS" ? "selected" : ""}>Todas as frentes</option>
           </select>
         </div>
 
@@ -4923,7 +6644,9 @@ function cadastroEtapa2V5() {
           <select id="cvModalidade">
             <option value="">Selecione</option>
             <option value="PRESENCIAL" ${d.modalidade === "PRESENCIAL" ? "selected" : ""}>Presencial</option>
+            <option value="SEMIPRESENCIAL" ${d.modalidade === "SEMIPRESENCIAL" ? "selected" : ""}>Semipresencial</option>
             <option value="EAD" ${d.modalidade === "EAD" ? "selected" : ""}>EAD</option>
+            <option value="TODAS" ${d.modalidade === "TODAS" ? "selected" : ""}>Todas as modalidades</option>
           </select>
         </div>
 
@@ -4956,6 +6679,60 @@ function cadastroEtapa2V5() {
             value="${esc(d.dimensao_estimada || "")}"
             placeholder="Ex.: 2500"
           >
+        </div>
+
+        <div class="full">
+          <label class="confirm-card">
+            <input
+              id="cvTemMailing"
+              type="checkbox"
+              ${d.tem_mailing ? "checked" : ""}
+              onchange="document.getElementById('cvAtuacaoBloco').classList.toggle('hidden', !this.checked)"
+            >
+            <span>
+              <strong>Esta ação usa mailing/base</strong>
+              <small>
+                Só então faz sentido sugerir canal de atuação.
+              </small>
+            </span>
+          </label>
+        </div>
+
+        <div
+          id="cvAtuacaoBloco"
+          class="full ${d.tem_mailing ? "" : "hidden"}"
+        >
+          <label>
+            Sugestão de atuação do Planejamento
+            <span class="optional-label">opcional</span>
+          </label>
+
+          <div class="v10-filtros" style="margin:4px 0 12px">
+            ${
+              [
+                ["WHATSAPP", "WhatsApp"],
+                ["DISCADOR", "Discador"],
+                ["RCS", "RCS"],
+                ["TODOS", "Todos os canais"]
+              ]
+                .map(([valor, rotulo]) => `
+                  <label class="v10-filtro" style="cursor:pointer">
+                    <input
+                      type="checkbox"
+                      class="cvCanal"
+                      value="${valor}"
+                      ${(d.atuacao_canais || []).includes(valor) ? "checked" : ""}
+                    > ${rotulo}
+                  </label>
+                `)
+                .join("")
+            }
+          </div>
+
+          <textarea
+            id="cvAtuacaoJustificativa"
+            placeholder="Por que esses canais? Ex.: base com telefone antigo, WhatsApp tende a render mais que discador."
+          >${esc(d.atuacao_justificativa || "")}</textarea>
         </div>
 
         <div>
@@ -5032,7 +6809,9 @@ function bindEscopoCadastroV5() {
       const modalidadeObrigatoria =
         !pos ||
         frente.value ===
-          "7_MINUTOS";
+          "7_MINUTOS" ||
+        frente.value ===
+          "TODAS";
 
       document
         .getElementById(
@@ -5096,14 +6875,19 @@ function cadastroEtapa3V5() {
         </div>
 
         <div>
-          <label>Meta <span class="optional-label">opcional</span></label>
-          <input
-            id="cvMeta"
-            type="number"
-            step="any"
-            value="${esc(d.meta_valor ?? "")}"
-            placeholder="Ex.: 350"
-          >
+          <label>
+            Meta medida em
+            <span class="optional-label">opcional</span>
+          </label>
+          <select id="cvMetaBase" onchange="atualizarMetaCadastroV5()">
+            <option value="">Sem meta</option>
+            <option value="MATRICULAS" ${d.meta_base === "MATRICULAS" ? "selected" : ""}>Matrículas</option>
+            <option value="VENDAS" ${d.meta_base === "VENDAS" ? "selected" : ""}>Vendas</option>
+          </select>
+        </div>
+
+        <div class="full">
+          ${blocoMetasEpsCadastroV5(d)}
         </div>
 
         <div class="full">
@@ -5176,6 +6960,112 @@ function cadastroEtapa3V5() {
 }
 
 
+/* Meta e mailing previsto de cada EPS no cadastro. Cada EPS
+   recebe so a propria meta no portal dela; o total da acao e
+   a soma, calculada aqui so para conferencia.            */
+function blocoMetasEpsCadastroV5(d) {
+  const lista = d.eps || [];
+
+  if (!lista.length) {
+    return `<div class="notice">Selecione as EPS na etapa anterior para definir metas por EPS.</div>`;
+  }
+
+  const semMeta = !d.meta_base;
+
+  return `
+    <div class="cadastro-section" style="margin:4px 0 0">
+      <div class="section-title">Por EPS</div>
+      <p class="field-help" style="margin:-6px 0 12px">
+        Tudo opcional. Cada EPS vê apenas a própria meta, o próprio mailing e a própria observação.
+      </p>
+
+      <div class="v9-table-scroll">
+        <table class="v9-table">
+          <thead>
+            <tr>
+              <th>EPS</th>
+              <th>Meta</th>
+              <th>Mailing previsto</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${lista.map(eps => `
+              <tr>
+                <td><strong>${esc(eps)}</strong></td>
+                <td>
+                  <input
+                    id="cvMetaEps-${esc(eps)}"
+                    type="number" min="0" step="any"
+                    value="${esc(d.metas_eps?.[eps] ?? "")}"
+                    placeholder="${semMeta ? "Escolha a medida" : "Ex.: 150"}"
+                    ${semMeta ? "disabled" : ""}
+                    oninput="atualizarMetaCadastroV5()"
+                  >
+                </td>
+                <td>
+                  <input
+                    id="cvMailingEps-${esc(eps)}"
+                    type="number" min="0" step="1"
+                    value="${esc(d.mailing_eps?.[eps] ?? "")}"
+                    placeholder="Ex.: 10000"
+                  >
+                </td>
+              </tr>
+              <tr>
+                <td colspan="3" style="padding-top:0">
+                  <label for="cvObsEps-${esc(eps)}" style="margin-top:0">
+                    Observação para a ${esc(eps)}
+                    <span class="optional-label">só esta EPS vê</span>
+                  </label>
+                  <textarea
+                    id="cvObsEps-${esc(eps)}"
+                    placeholder="Ex.: faixas de atingimento e gatilhos de incentivo desta EPS"
+                  >${esc(d.obs_eps?.[eps] || "")}</textarea>
+                </td>
+              </tr>
+            `).join("")}
+          </tbody>
+        </table>
+      </div>
+
+      <p class="muted" id="cvMetaTotal" style="margin:10px 0 0"></p>
+    </div>
+  `;
+}
+
+
+function atualizarMetaCadastroV5() {
+  const base =
+    document.getElementById("cvMetaBase")?.value || "";
+
+  const d = cadastroV5().dados;
+  let soma = 0;
+
+  (d.eps || []).forEach(eps => {
+    const campo =
+      document.getElementById(`cvMetaEps-${eps}`);
+
+    if (!campo) return;
+
+    campo.disabled = !base;
+    campo.placeholder = base ? "Ex.: 150" : "Escolha a medida";
+
+    const valor = parseFloat(campo.value);
+    if (Number.isFinite(valor)) soma += valor;
+  });
+
+  const total =
+    document.getElementById("cvMetaTotal");
+
+  if (total) {
+    total.textContent =
+      base && soma > 0
+        ? `Meta total da ação: ${soma.toLocaleString("pt-BR")} ${base === "MATRICULAS" ? "matrículas" : "vendas"} (soma das EPS).`
+        : "";
+  }
+}
+
+
 function montarPayloadV5() {
   salvarCadastroV5();
 
@@ -5204,6 +7094,12 @@ function montarPayloadV5() {
 
     tipo_acao:
       d.tipo_acao,
+
+    subtipo_acao:
+      d.tipo_acao === "INCENTIVO" ? null : (d.subtipo_acao || null),
+
+    subtipo_acao_outro:
+      d.subtipo_acao === "OUTROS" ? (d.subtipo_acao_outro || null) : null,
 
     oportunidade_problema:
       d.objetivo_campanha,
@@ -5300,30 +7196,50 @@ function montarPayloadV5() {
     eps:
       d.eps,
 
-    escopos: [
-      {
-        produto:
-          d.produto,
+    /* "Todos os supercanais", "Todas as modalidades" e "Todas
+       as frentes" (Pos) viram um escopo por combinacao. O
+       servidor so aceita valores individuais (MIDIA, HUNTER,
+       RECEPTIVO...), e escopo e sempre
+       produto x frente x supercanal x modalidade. */
+    escopos: (() => {
+      const supercanais =
+        d.supercanal === "TODOS"
+          ? ["MIDIA", "HUNTER", "NOVOS_CANAIS"]
+          : [d.supercanal];
 
-        frente_pos:
-          d.produto ===
-            "POS_GRADUACAO"
-            ? d.frente_pos
-            : null,
+      const modalidades =
+        d.modalidade === "TODAS"
+          ? ["PRESENCIAL", "SEMIPRESENCIAL", "EAD"]
+          : [d.modalidade || null];
 
-        supercanal:
-          d.supercanal,
+      const frentes =
+        d.produto !== "POS_GRADUACAO"
+          ? [null]
+          : d.frente_pos === "TODAS"
+            ? ["RECEPTIVO", "EGRESSOS", "7_MINUTOS"]
+            : [d.frente_pos];
 
-        outro_supercanal_descricao:
-          d.supercanal ===
-            "OUTROS"
-            ? d.outro_supercanal_descricao
-            : null,
+      const lista = [];
 
-        modalidade:
-          d.modalidade
-      }
-    ],
+      frentes.forEach(frente_pos => {
+        supercanais.forEach(supercanal => {
+          modalidades.forEach(modalidade => {
+            lista.push({
+              produto: d.produto,
+              frente_pos,
+              supercanal,
+              outro_supercanal_descricao:
+                supercanal === "OUTROS"
+                  ? d.outro_supercanal_descricao
+                  : null,
+              modalidade
+            });
+          });
+        });
+      });
+
+      return lista;
+    })(),
 
     kpis: [
       {
@@ -5436,9 +7352,67 @@ async function criarCampanhaV5() {
         ?.codigo_campanha ||
       "Campanha";
 
+    /* Metas e mailing por EPS vao numa chamada propria, logo
+       apos a criacao. Se falhar, a campanha ja existe e as
+       metas podem ser definidas depois, no detalhe dela.  */
+    let avisoMetas = "";
+
+    const dadosCadastro = cadastroV5().dados;
+
+    const temAlgoPorEps =
+      dadosCadastro.meta_base
+      || Object.values(dadosCadastro.mailing_eps || {})
+           .some(valor => valor !== null && valor !== undefined);
+
+    if (temAlgoPorEps && resposta.campanha?.codigo_campanha) {
+      try {
+        await api(
+          `/api/internal/campaigns/${encodeURIComponent(codigo)}/metas-eps`,
+          {
+            method: "PUT",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+              meta_base: dadosCadastro.meta_base,
+              metas: dadosCadastro.meta_base ? dadosCadastro.metas_eps : {},
+              mailing: dadosCadastro.mailing_eps
+            })
+          }
+        );
+      } catch (erroMetas) {
+        avisoMetas =
+          " As metas por EPS não foram gravadas: "
+          + erroMetas.message
+          + " Defina-as no detalhe da campanha, aba EPS.";
+      }
+    }
+
+    const obsPreenchidas =
+      Object.fromEntries(
+        Object.entries(dadosCadastro.obs_eps || {})
+          .filter(([, texto]) => texto)
+      );
+
+    if (Object.keys(obsPreenchidas).length && resposta.campanha?.codigo_campanha) {
+      try {
+        await api(
+          `/api/internal/campaigns/${encodeURIComponent(codigo)}/observacoes-eps`,
+          {
+            method: "PUT",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({tipo: "PLANEJAMENTO", observacoes: obsPreenchidas})
+          }
+        );
+      } catch (erroObs) {
+        avisoMetas +=
+          " As observações por EPS não foram gravadas: "
+          + erroObs.message
+          + " Registre-as no detalhe da campanha, aba EPS.";
+      }
+    }
+
     document.getElementById("cadastroMsg").innerHTML = `
-      <div class="notice success">
-        ${esc(codigo)} criada com sucesso.
+      <div class="notice ${avisoMetas ? "" : "success"}">
+        ${esc(codigo)} criada com sucesso.${esc(avisoMetas)}
       </div>
     `;
 
@@ -5452,7 +7426,7 @@ async function criarCampanhaV5() {
 
         await carregar();
       },
-      900
+      avisoMetas ? 6000 : 900
     );
 
   } catch (e) {
@@ -5945,13 +7919,43 @@ function montarPayloadWizard() {
 
     eps: d.eps,
 
-    escopos: [{
-      produto: d.produto,
-      frente_pos: d.produto === "POS_GRADUACAO" ? d.frente_pos : null,
-      supercanal: d.supercanal,
-      outro_supercanal_descricao: d.supercanal === "OUTROS" ? d.outro_supercanal_descricao : null,
-      modalidade: d.modalidade
-    }],
+    /* "Todos" e "Todas" viram varios escopos, um por
+       combinacao. O modelo trabalha com escopo = produto x
+       supercanal x modalidade, entao expandir aqui evita
+       inventar um valor que o banco nao conhece. */
+    escopos: (() => {
+      const supercanais =
+        d.supercanal === "TODOS"
+          ? ["MIDIA", "HUNTER", "NOVOS_CANAIS"]
+          : [d.supercanal];
+
+      const modalidades =
+        d.modalidade === "TODAS"
+          ? ["PRESENCIAL", "SEMIPRESENCIAL", "EAD"]
+          : [d.modalidade];
+
+      const lista = [];
+
+      supercanais.forEach(sc => {
+        modalidades.forEach(mod => {
+          lista.push({
+            produto: d.produto,
+            frente_pos:
+              d.produto === "POS_GRADUACAO"
+                ? d.frente_pos
+                : null,
+            supercanal: sc,
+            outro_supercanal_descricao:
+              sc === "OUTROS"
+                ? d.outro_supercanal_descricao
+                : null,
+            modalidade: mod
+          });
+        });
+      });
+
+      return lista;
+    })(),
 
     kpis: [{
       nome_kpi: d.nome_kpi,
@@ -5998,6 +8002,41 @@ async function criarCampanhaWizard() {
 
     const codigo = resposta.campanha?.codigo_campanha || "Campanha";
 
+    /* A sugestao vai numa chamada propria, depois de a
+       campanha existir. Se falhar, a campanha ja esta
+       criada e o cadastro nao se perde. */
+    const dadosWizard = window.campanhaV5?.dados || {};
+
+    if (
+      dadosWizard.tem_mailing
+      && (
+        (dadosWizard.atuacao_canais || []).length
+        || dadosWizard.atuacao_justificativa
+      )
+    ) {
+      try {
+        await api(
+          "/api/internal/campaigns/"
+          + encodeURIComponent(codigo)
+          + "/atuacao",
+          {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+              canais: dadosWizard.atuacao_canais || [],
+              justificativa:
+                dadosWizard.atuacao_justificativa || null
+            })
+          }
+        );
+      } catch (erroAtuacao) {
+        console.warn(
+          "Sugestao de atuacao:",
+          erroAtuacao.message
+        );
+      }
+    }
+
     document.getElementById("cadastroMsg").innerHTML =
       `<div class="notice success">${esc(codigo)} criada com sucesso.</div>`;
 
@@ -6028,6 +8067,7 @@ let __barraTopo = null;
 let __cartaoTimer = null;
 let __tickTimer = null;
 let __botaoOcupado = null;
+let __destravarTimer = null;
 
 function __garantirBarraTopo() {
   if (__barraTopo) return __barraTopo;
@@ -6146,7 +8186,26 @@ function mostrarLoading(texto = "Consultando os dados das campanhas.") {
 function ocultarLoading() {
   loadingRequests = Math.max(0, loadingRequests - 1);
 
-  if (loadingRequests > 0) return;
+  if (loadingRequests > 0) {
+
+    /* Rede de seguranca: se o contador ficar preso acima de
+       zero por causa de uma chamada que falhou, a tela
+       travaria indefinidamente. Depois de 20 segundos sem
+       resolver, zeramos e liberamos a interface.          */
+    clearTimeout(__destravarTimer);
+
+    __destravarTimer = setTimeout(
+      () => {
+        loadingRequests = 0;
+        ocultarLoading();
+      },
+      20000
+    );
+
+    return;
+  }
+
+  clearTimeout(__destravarTimer);
 
   clearTimeout(__cartaoTimer);
   __cartaoTimer = null;
@@ -6160,11 +8219,22 @@ function ocultarLoading() {
 
   document.body.classList.remove("v10-ocupado");
 
-  if (__botaoOcupado) {
-    __botaoOcupado.classList.remove("v10-botao-ocupado");
-    __botaoOcupado.removeAttribute("aria-busy");
-    __botaoOcupado = null;
-  }
+  /* Limpa TODOS os botoes marcados, nao apenas o que
+     rastreamos. A classe tem pointer-events:none — se um
+     botao ficasse marcado por engano, ele morreria para
+     sempre e so um F5 traria de volta. Foi exatamente o que
+     acontecia quando uma chamada falhava e desequilibrava
+     o contador.                                           */
+  document
+    .querySelectorAll(".v10-botao-ocupado")
+    .forEach(
+      elemento => {
+        elemento.classList.remove("v10-botao-ocupado");
+        elemento.removeAttribute("aria-busy");
+      }
+    );
+
+  __botaoOcupado = null;
 
   const overlay = document.getElementById("globalLoading");
 
@@ -6440,4 +8510,339 @@ function bindFiltrosV10() {
 }
 
 
-carregar();
+/* Sem e-mail guardado, o backend nao sabe quem esta
+   acessando e a tela ficaria girando para sempre. Melhor
+   devolver para o login do que travar.                    */
+/* ==========================================================
+   SENHA
+   A senha e pedida na tela de login (login_interno.html e
+   login_eps.html). Aqui dentro do portal ficam so:
+   - a guarda: sem senha confirmada nesta aba, volta ao login
+   - "Trocar senha" no cabecalho
+   - para ADMIN, redefinir a senha de outro usuario
+========================================================== */
+
+const SenhaPortal = (() => {
+
+  let cfg = {
+    portal: "",
+    paginaLogin: "/",
+    email: () => "",
+    onSair: () => {},
+    podeRedefinir: () => false,
+    headersAdmin: () => ({})
+  };
+
+  const chaveSessao = () => `senha_ok_${cfg.portal}`;
+
+  const escS = valor =>
+    String(valor ?? "").replace(
+      /[&<>"']/g,
+      c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])
+    );
+
+  function estilos() {
+    if (document.getElementById("senhaEstilos")) return;
+
+    const style = document.createElement("style");
+    style.id = "senhaEstilos";
+    style.textContent = `
+      .sp-fundo{
+        position:fixed;inset:0;z-index:2147483000;
+        display:flex;align-items:flex-start;justify-content:center;
+        padding:48px 16px;overflow-y:auto;
+        background:rgba(23,22,27,.5);backdrop-filter:blur(2px);
+      }
+      .sp-card{
+        width:100%;max-width:470px;padding:34px 36px 32px;
+        border:1px solid var(--c-rule);border-radius:12px;
+        background:var(--c-surface);color:var(--c-ink);
+        box-shadow:0 24px 70px rgba(23,22,27,.28);
+      }
+      .sp-kicker{
+        display:flex;align-items:center;gap:11px;margin-bottom:14px;
+        color:var(--c-ink-3);font-size:14px;font-weight:500;
+      }
+      .sp-kicker::before{content:"";width:24px;height:2px;background:var(--c-accent)}
+      .sp-card h2{margin:0;font-size:30px;font-weight:600;line-height:1.05;letter-spacing:-.04em}
+      .sp-sub{margin:10px 0 24px;color:var(--c-ink-2);font-size:15px;line-height:1.5}
+      .sp-campo + .sp-campo{margin-top:16px}
+      .sp-campo label{display:block;margin:0 0 8px;color:var(--c-ink-2);font-size:14px;font-weight:500}
+      .sp-campo input,.sp-campo select{
+        width:100%;height:50px;padding:0 15px;
+        border:1px solid var(--c-rule);border-radius:8px;
+        background:var(--c-surface);color:var(--c-ink);font:inherit;font-size:16px;
+      }
+      .sp-campo input:focus,.sp-campo select:focus{
+        border-color:var(--c-accent);outline:none;box-shadow:0 0 0 3px var(--c-accent-soft);
+      }
+      .sp-dica{margin-top:8px;color:var(--c-ink-3);font-size:13px;line-height:1.45}
+      .sp-msg{margin-top:14px;font-size:14px;line-height:1.45}
+      .sp-msg.erro{color:var(--c-stop)}
+      .sp-msg.ok{color:var(--c-ok)}
+      .sp-acoes{display:flex;gap:10px;margin-top:22px}
+      .sp-btn{
+        flex:1;min-height:50px;border:1px solid var(--c-ink);border-radius:8px;
+        background:var(--c-ink);color:#fff;font:inherit;font-size:16px;font-weight:500;cursor:pointer;
+      }
+      .sp-btn:hover{background:#000}
+      .sp-btn[aria-busy="true"]{opacity:.7;pointer-events:none}
+      .sp-btn.sec{background:transparent;color:var(--c-ink);border-color:var(--c-rule)}
+      .sp-btn.sec:hover{background:var(--c-paper);border-color:var(--c-ink-3)}
+      .sp-sep{margin:28px 0 22px;border:0;border-top:1px solid var(--c-rule)}
+      .sp-card h3{margin:0 0 6px;font-size:18px;font-weight:600;letter-spacing:-.02em}
+      @media (max-width:560px){.sp-card{padding:26px 22px}.sp-card h2{font-size:25px}}
+    `;
+    document.head.appendChild(style);
+  }
+
+  async function post(url, body, headers = {}) {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: Object.assign({"Content-Type": "application/json"}, headers),
+      body: JSON.stringify(body)
+    });
+
+    let d = {};
+    try { d = await r.json(); } catch {}
+
+    if (!r.ok) {
+      throw new Error(
+        typeof d.detail === "string"
+          ? d.detail
+          : "Não foi possível concluir. Tente novamente."
+      );
+    }
+
+    return d;
+  }
+
+  function fechar() {
+    const atual = document.getElementById("senhaFundo");
+    if (atual) atual.remove();
+  }
+
+  function mensagem(caixa, texto, tipo) {
+    caixa.className = `sp-msg ${tipo}`;
+    caixa.textContent = texto;
+  }
+
+  async function ocupado(botao, tarefa) {
+    botao.setAttribute("aria-busy", "true");
+    try {
+      await tarefa();
+    } finally {
+      botao.removeAttribute("aria-busy");
+    }
+  }
+
+  /* ---------- Trocar senha ---------- */
+
+  function abrirTroca() {
+    estilos();
+    fechar();
+
+    const email = cfg.email();
+    const admin = cfg.podeRedefinir();
+
+    const fundo = document.createElement("div");
+    fundo.className = "sp-fundo";
+    fundo.id = "senhaFundo";
+
+    fundo.innerHTML = `
+      <div class="sp-card" role="dialog" aria-modal="true" aria-labelledby="spTitulo">
+        <div class="sp-kicker">Sua conta</div>
+        <h2 id="spTitulo">Trocar senha</h2>
+        <p class="sp-sub">${escS(email)}</p>
+
+        <div class="sp-campo">
+          <label for="spAtual">Senha atual</label>
+          <input id="spAtual" type="password" autocomplete="current-password">
+        </div>
+        <div class="sp-campo">
+          <label for="spNova">Nova senha</label>
+          <input id="spNova" type="password" autocomplete="new-password">
+          <div class="sp-dica">Mínimo de 8 caracteres, com letras e números.</div>
+        </div>
+        <div class="sp-campo">
+          <label for="spConf">Confirme a nova senha</label>
+          <input id="spConf" type="password" autocomplete="new-password">
+        </div>
+
+        <div class="sp-msg" id="spMsg"></div>
+
+        <div class="sp-acoes">
+          <button class="sp-btn sec" id="spCancelar">Fechar</button>
+          <button class="sp-btn" id="spSalvar">Salvar nova senha</button>
+        </div>
+
+        ${
+          admin
+            ? `
+              <hr class="sp-sep">
+              <h3>Redefinir senha de um usuário</h3>
+              <p class="sp-sub" style="margin-bottom:18px">
+                Apaga a senha atual da pessoa. No próximo acesso, ela cria uma nova.
+              </p>
+              <div class="sp-campo">
+                <label for="spRedEmail">E-mail do usuário</label>
+                <input id="spRedEmail" type="email" spellcheck="false">
+              </div>
+              <div class="sp-campo">
+                <label for="spRedPortal">Portal</label>
+                <select id="spRedPortal">
+                  <option value="interno">Interno</option>
+                  <option value="eps">EPS</option>
+                </select>
+              </div>
+              <div class="sp-msg" id="spRedMsg"></div>
+              <div class="sp-acoes">
+                <button class="sp-btn sec" id="spRedefinir">Redefinir senha</button>
+              </div>
+            `
+            : ""
+        }
+      </div>
+    `;
+
+    document.body.appendChild(fundo);
+    fundo.querySelector("#spAtual").focus();
+
+    fundo.onclick = e => { if (e.target === fundo) fechar(); };
+    fundo.onkeydown = e => { if (e.key === "Escape") fechar(); };
+    fundo.querySelector("#spCancelar").onclick = fechar;
+
+    const botao = fundo.querySelector("#spSalvar");
+    const msg = fundo.querySelector("#spMsg");
+
+    const salvar = () => ocupado(botao, async () => {
+      const atual = fundo.querySelector("#spAtual").value;
+      const nova = fundo.querySelector("#spNova").value;
+      const conf = fundo.querySelector("#spConf").value;
+
+      if (!atual || !nova) {
+        return mensagem(msg, "Preencha a senha atual e a nova senha.", "erro");
+      }
+
+      if (nova !== conf) {
+        return mensagem(msg, "A confirmação não confere com a nova senha.", "erro");
+      }
+
+      try {
+        await post("/api/auth/senha/trocar", {
+          portal: cfg.portal,
+          email,
+          senha_atual: atual,
+          nova_senha: nova
+        });
+
+        ["#spAtual", "#spNova", "#spConf"].forEach(s => fundo.querySelector(s).value = "");
+        mensagem(msg, "Senha alterada. Use a nova senha no próximo acesso.", "ok");
+
+      } catch (erro) {
+        mensagem(msg, erro.message, "erro");
+      }
+    });
+
+    botao.onclick = salvar;
+    ["#spAtual", "#spNova", "#spConf"].forEach(
+      s => fundo.querySelector(s).onkeydown = e => { if (e.key === "Enter") salvar(); }
+    );
+
+    if (admin) {
+      const red = fundo.querySelector("#spRedefinir");
+      const redMsg = fundo.querySelector("#spRedMsg");
+
+      red.onclick = () => ocupado(red, async () => {
+        const alvo = fundo.querySelector("#spRedEmail").value.trim().toLowerCase();
+        const portal = fundo.querySelector("#spRedPortal").value;
+
+        if (!alvo) return mensagem(redMsg, "Informe o e-mail do usuário.", "erro");
+        if (!confirm(`Redefinir a senha de ${alvo}?`)) return;
+
+        try {
+          await post(
+            "/api/internal/usuarios/senha/redefinir",
+            {portal, email: alvo},
+            cfg.headersAdmin()
+          );
+          mensagem(redMsg, `Senha de ${alvo} redefinida. No próximo acesso, a pessoa cria uma nova.`, "ok");
+        } catch (erro) {
+          mensagem(redMsg, erro.message, "erro");
+        }
+      });
+    }
+  }
+
+  /* ---------- Guarda ----------
+     Sem senha confirmada nesta aba para este e-mail, volta
+     para a tela de login, que pede a senha.               */
+
+  function exigir(email, onOk) {
+    email = (email || "").trim().toLowerCase();
+
+    if (email && sessionStorage.getItem(chaveSessao()) === email) {
+      return onOk();
+    }
+
+    window.location.href = cfg.paginaLogin;
+  }
+
+  async function sair() {
+    sessionStorage.removeItem(chaveSessao());
+    fechar();
+
+    /* Apaga o cookie de sessao no servidor. */
+    try {
+      await fetch("/api/auth/sair", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({portal: cfg.portal})
+      });
+    } catch {}
+
+    cfg.onSair();
+  }
+
+  function configurar(opcoes) {
+    cfg = Object.assign(cfg, opcoes);
+  }
+
+  /* Botoes do cabecalho: data-senha-acao="trocar" | "sair" */
+  document.addEventListener("click", evento => {
+    const alvo = evento.target.closest("[data-senha-acao]");
+    if (!alvo) return;
+
+    evento.preventDefault();
+
+    if (alvo.dataset.senhaAcao === "trocar") abrirTroca();
+    if (alvo.dataset.senhaAcao === "sair") sair();
+  });
+
+  return {configurar, exigir, abrirTroca, sair};
+})();
+
+
+SenhaPortal.configurar({
+  portal: "interno",
+  paginaLogin: "index.html",
+  email: () => localStorage.getItem("portal_interno_email") || "",
+  podeRedefinir: () => perfilPode(["ADMIN"]),
+  headersAdmin: () => ({
+    "x-usuario-email": localStorage.getItem("portal_interno_email") || ""
+  }),
+  onSair: () => {
+    localStorage.removeItem("portal_interno_email");
+    window.location.href = "index.html";
+  }
+});
+
+
+if (!localStorage.getItem("portal_interno_email")) {
+  window.location.href = "index.html";
+} else {
+  SenhaPortal.exigir(
+    localStorage.getItem("portal_interno_email"),
+    carregar
+  );
+}

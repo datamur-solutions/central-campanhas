@@ -1,4 +1,3 @@
-
 const app = document.getElementById("app");
 
 const state = {
@@ -221,6 +220,13 @@ async function api(
         await response.json();
     } catch {}
 
+    /* Sessao expirada ou inexistente: volta para o login. */
+    if (response.status === 401) {
+      sessionStorage.removeItem("senha_ok_eps");
+      window.location.href = "index.html";
+      return new Promise(() => {});
+    }
+
     if (!response.ok) {
       throw new Error(
         erroApi(
@@ -432,7 +438,7 @@ function proximaAcao(status) {
       "Iniciar campanha",
 
     EM_EXECUCAO:
-      "Atualizar resultado",
+      "Registrar execução",
 
     EXECUCAO_FINALIZADA:
       "Ver fechamento"
@@ -595,6 +601,14 @@ async function entrar() {
     return;
   }
 
+  SenhaPortal.exigir(
+    state.email,
+    entrarComSenhaOk
+  );
+}
+
+
+async function entrarComSenhaOk() {
   try {
     const data =
       await api(
@@ -615,8 +629,73 @@ async function entrar() {
     portal();
 
   } catch (error) {
-    login(
+
+    /* O usuario nao tem acesso aprovado. Em vez de apenas
+       avisar e deixar a pessoa sem saida, criamos a
+       solicitacao para a EduNova aprovar.
+
+       Antes daqui o fluxo morria: a tela dizia "sem acesso"
+       e nenhum pedido chegava ao portal interno.          */
+    await solicitarPrimeiroAcesso(
       error.message
+    );
+  }
+}
+
+
+async function solicitarPrimeiroAcesso(
+  mensagemOriginal
+) {
+  try {
+    const resposta =
+      await api(
+        "/api/external/access/request",
+        {
+          method: "POST",
+
+          headers: {
+            "Content-Type":
+              "application/json"
+          },
+
+          body:
+            JSON.stringify({
+              email: state.email,
+              nome_usuario: null
+            })
+        }
+      );
+
+    const acesso =
+      resposta.acesso || {};
+
+    /* O acesso pode ter sido aprovado entre a tentativa e
+       este pedido. Nesse caso entra direto.              */
+    if (acesso.status === "APROVADO") {
+      return entrar();
+    }
+
+    login(
+      acesso.novo_pedido === false
+        ? (
+            "Sua solicitação já está aguardando "
+            + "aprovação da EduNova. Você será avisado "
+            + "por e-mail quando for liberada."
+          )
+        : (
+            "Solicitação de acesso enviada para a EduNova. "
+            + "Assim que for aprovada, você poderá entrar "
+            + "com este e-mail."
+          )
+    );
+
+  } catch (erro) {
+
+    /* Dominio fora da lista de EPS, por exemplo: aqui o
+       pedido nao faz sentido e a mensagem do backend
+       explica melhor que a original.                     */
+    login(
+      erro.message || mensagemOriginal
     );
   }
 }
@@ -879,6 +958,15 @@ function portal() {
 
           <button
             class="v9-logout"
+            data-senha-acao="trocar"
+            title="Trocar senha"
+            aria-label="Trocar senha"
+          >
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M17 6l3 3"/></svg>
+          </button>
+
+          <button
+            class="v9-logout"
             id="sair"
             title="Sair"
           >
@@ -943,7 +1031,7 @@ function portal() {
             <div>
               <span>Em execução</span>
               <strong>${execucao}</strong>
-              <small>Atualizar resultados</small>
+              <small>Registrar execução</small>
             </div>
           </article>
 
@@ -956,6 +1044,8 @@ function portal() {
           </article>
 
         </section>
+
+        ${metasHomeHtml(state.campanhas)}
 
         <section class="v9-section">
 
@@ -1065,15 +1155,7 @@ function portal() {
       "sair"
     )
     .onclick =
-      () => {
-        localStorage.removeItem(
-          "portal_eps_email"
-        );
-
-        state.email = "";
-
-        login();
-      };
+      () => SenhaPortal.sair();
 
   document
     .getElementById(
@@ -1095,6 +1177,168 @@ function portal() {
             );
       }
     );
+}
+
+
+/* ==========================================================
+   META DA EPS
+   Aparece so quando a acao tem meta para esta EPS. Fica no
+   alto do card e do detalhe: e o numero que a operacao
+   persegue, entao nao pode ficar escondido.
+========================================================== */
+
+function estilosMetaEps() {
+  if (document.getElementById("metaEpsEstilos")) return;
+
+  const style = document.createElement("style");
+  style.id = "metaEpsEstilos";
+  style.textContent = `
+    .meta-eps{
+      margin:14px 0 4px;padding:16px 18px;
+      border:1px solid var(--c-ink);border-radius:8px;
+      background:var(--c-ink);color:#fff;
+    }
+    .meta-eps-topo{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+    .meta-eps-rotulo{color:#BDB9C2;font-size:13px;font-weight:500}
+    .meta-eps-pct{font-size:15px;font-weight:600}
+    .meta-eps-numeros{display:flex;align-items:baseline;gap:8px;margin-top:6px}
+    .meta-eps-numeros strong{font-size:30px;font-weight:600;letter-spacing:-.03em;line-height:1}
+    .meta-eps-numeros span{color:#BDB9C2;font-size:14px}
+    .meta-eps-trilho{height:6px;margin-top:12px;border-radius:3px;background:rgba(255,255,255,.18);overflow:hidden}
+    .meta-eps-trilho i{display:block;height:100%;border-radius:3px;background:#B98CF2}
+    .meta-eps.batida .meta-eps-trilho i{background:#5FD18C}
+    .meta-eps-rodape{margin-top:8px;color:#A5A2AC;font-size:12px}
+    .meta-eps.grande{margin:0 0 16px;padding:26px 28px;border-left:6px solid #B98CF2}
+    .meta-eps.grande.batida{border-left-color:#5FD18C}
+    .meta-eps.grande .meta-eps-rotulo{font-size:14px;letter-spacing:.06em;text-transform:uppercase;color:#D9C8F2}
+    .meta-eps.grande .meta-eps-pct{font-size:22px}
+    .meta-eps.grande .meta-eps-numeros strong{font-size:56px}
+    .meta-eps.grande .meta-eps-numeros span{font-size:18px}
+    .meta-eps.grande .meta-eps-trilho{height:10px;margin-top:16px}
+    .meta-eps.grande .meta-eps-rodape{font-size:13px;margin-top:10px}
+
+    .orientacoes-eps{margin:0 0 20px;display:grid;gap:12px}
+    .orientacao-eps{
+      padding:18px 20px;border:1px solid var(--c-rule);
+      border-left:4px solid var(--c-accent);border-radius:8px;
+      background:var(--c-surface);
+    }
+    .orientacao-eps.comercial{border-left-color:var(--c-ink)}
+    .orientacao-eps b{display:block;margin-bottom:8px;font-size:13px;letter-spacing:.04em;text-transform:uppercase;color:var(--c-ink-2)}
+    .orientacao-eps p{margin:0;white-space:pre-wrap;font-size:15px;line-height:1.6;color:var(--c-ink)}
+
+    .metas-home{display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));gap:14px;margin-top:16px}
+    .metas-home-item{cursor:pointer}
+    .metas-home-item .meta-eps{margin:0}
+    .metas-home-nome{display:block;margin:0 0 8px;font-size:14px;font-weight:600;color:var(--c-ink)}
+    .metas-home-nome small{color:var(--c-ink-3);font-weight:500;margin-right:6px}
+  `;
+  document.head.appendChild(style);
+}
+
+function metaEpsHtml(meta, grande = false) {
+  if (!meta || !meta.meta) return "";
+
+  estilosMetaEps();
+
+  const unidade =
+    meta.base === "MATRICULAS" ? "matrículas" : "vendas";
+
+  const realizado = Number(meta.realizado || 0);
+  const alvo = Number(meta.meta);
+  const pct = alvo ? realizado / alvo * 100 : 0;
+  const largura = Math.min(100, Math.max(0, pct));
+
+  const fmt = valor =>
+    Number(valor).toLocaleString("pt-BR", {maximumFractionDigits: 1});
+
+  return `
+    <div class="meta-eps ${grande ? "grande" : ""} ${pct >= 100 ? "batida" : ""}">
+      <div class="meta-eps-topo">
+        <span class="meta-eps-rotulo">${grande ? "Meta da sua EPS" : "Sua meta"} · ${unidade}</span>
+        <span class="meta-eps-pct">${fmt(pct)}% atingido</span>
+      </div>
+      <div class="meta-eps-numeros">
+        <strong>${fmt(realizado)}</strong>
+        <span>de ${fmt(alvo)} ${unidade}</span>
+      </div>
+      <div class="meta-eps-trilho"><i style="width:${largura}%"></i></div>
+      ${
+        grande
+          ? `<div class="meta-eps-rodape">
+               ${
+                 pct >= 100
+                   ? "Meta atingida."
+                   : `Faltam ${fmt(Math.max(0, alvo - realizado))} ${unidade} para a meta.`
+               }
+               O realizado considera os registros de acompanhamento e o fechamento da campanha.
+             </div>`
+          : ""
+      }
+    </div>
+  `;
+}
+
+
+function orientacoesEpsHtml(orientacoes) {
+  const planejamento = orientacoes?.planejamento;
+  const comercial = orientacoes?.comercial;
+
+  if (!planejamento && !comercial) return "";
+
+  estilosMetaEps();
+
+  return `
+    <div class="orientacoes-eps">
+      ${
+        planejamento
+          ? `<div class="orientacao-eps">
+               <b>Orientações do Planejamento para a sua EPS</b>
+               <p>${esc(planejamento)}</p>
+             </div>`
+          : ""
+      }
+      ${
+        comercial
+          ? `<div class="orientacao-eps comercial">
+               <b>Mensagem do Comercial</b>
+               <p>${esc(comercial)}</p>
+             </div>`
+          : ""
+      }
+    </div>
+  `;
+}
+
+/* Painel da tela inicial: todas as metas da EPS em um lugar
+   so, antes de qualquer outra lista. */
+function metasHomeHtml(campanhas) {
+  const comMeta =
+    (campanhas || []).filter(item => item.meta_eps && item.meta_eps.meta);
+
+  if (!comMeta.length) return "";
+
+  return `
+    <section class="v9-section">
+      <div class="v9-section-head">
+        <div>
+          <h2>Suas metas</h2>
+          <p>Onde a sua operação está em relação à meta de cada campanha.</p>
+        </div>
+      </div>
+
+      <div class="metas-home">
+        ${comMeta.map(item => `
+          <div class="metas-home-item abrir" data-code="${esc(item.codigo_campanha)}">
+            <span class="metas-home-nome">
+              <small>${esc(item.codigo_campanha)}</small>${esc(item.nome_campanha)}
+            </span>
+            ${metaEpsHtml(item.meta_eps)}
+          </div>
+        `).join("")}
+      </div>
+    </section>
+  `;
 }
 
 
@@ -1133,6 +1377,8 @@ function cardCampanha(
       <h3>
         ${esc(campaign.nome_campanha)}
       </h3>
+
+      ${metaEpsHtml(campaign.meta_eps)}
 
       <div class="eps-v9-tags">
 
@@ -1291,6 +1537,10 @@ function renderDetalhe() {
 
         </div>
 
+        ${metaEpsHtml(campaign.meta_eps, true)}
+
+        ${orientacoesEpsHtml(campaign.orientacoes_eps)}
+
         ${barraEtapas(status)}
 
         <div class="eps-task-layout">
@@ -1395,6 +1645,152 @@ function renderDetalhe() {
   bindAcaoPrincipal(
     campaign
   );
+
+  bindNavegacaoEtapas(
+    campaign
+  );
+
+  if (document.getElementById("diarioEps")) {
+    carregarDiarioEps(campaign.codigo_campanha);
+  }
+
+  const salvarCopy =
+    document.getElementById("salvarCopyExec");
+
+  if (salvarCopy) {
+    bindAtuacaoEps(campaign);
+
+    salvarCopy.onclick = async () => {
+      const caixa = document.getElementById("copyExecMsg");
+
+      try {
+        salvarCopy.disabled = true;
+        salvarCopy.textContent = "Salvando...";
+
+        await salvarAtuacaoEps(campaign.codigo_campanha);
+
+        caixa.innerHTML =
+          `<div class="notice success">Canais e copy salvos.</div>`;
+
+      } catch (erro) {
+        caixa.innerHTML =
+          `<div class="notice error">${esc(erro.message)}</div>`;
+
+      } finally {
+        salvarCopy.disabled = false;
+        salvarCopy.textContent = "Salvar canais e copy";
+      }
+    };
+  }
+}
+
+
+/* ==========================================================
+   NAVEGACAO PELA BARRA DE ETAPAS
+========================================================== */
+
+function estilosNavegacaoEps() {
+  if (document.getElementById("navEpsEstilos")) return;
+
+  const style = document.createElement("style");
+  style.id = "navEpsEstilos";
+  style.textContent = `
+    .eps-simple-flow-step.clicavel{cursor:pointer}
+    .eps-simple-flow-step.clicavel strong{text-decoration:underline;text-underline-offset:3px}
+    .eps-simple-flow-step.clicavel:hover span{box-shadow:0 0 0 5px var(--c-accent-soft,#F2EAFC)}
+    .eps-simple-flow-step.clicavel:focus-visible{outline:2px solid var(--c-accent,#6B21C8);outline-offset:4px;border-radius:6px}
+
+    .diario-eps{margin-top:22px}
+    .diario-eps:empty{display:none}
+    .diario-eps h3{margin:0 0 4px;font-size:17px}
+    .diario-eps > p{margin:0 0 12px;color:var(--c-ink-2,#5F5D68);font-size:13px}
+    .diario-item{padding:12px 14px;border:1px solid var(--c-rule,#DFD8CC);border-left:3px solid var(--c-accent,#6B21C8);border-radius:6px;background:var(--c-surface,#FBFAF7);margin-bottom:8px}
+    .diario-item.edunova{border-left-color:var(--c-ink,#17161B)}
+    .diario-item header{display:flex;justify-content:space-between;gap:10px;font-size:12px;color:var(--c-ink-3,#8B8379);margin-bottom:6px}
+    .diario-item header strong{color:var(--c-ink,#17161B);font-size:13px}
+    .diario-item p{margin:0;white-space:pre-wrap;font-size:14px;line-height:1.55}
+  `;
+  document.head.appendChild(style);
+}
+
+function bindNavegacaoEtapas(campaign) {
+  const status =
+    campaign.status_execucao_eps ||
+    "AGUARDANDO_PLANEJAMENTO_EPS";
+
+  document
+    .querySelectorAll(".eps-simple-flow-step.clicavel")
+    .forEach(etapa => {
+      const ir = () => {
+        const indice = Number(etapa.dataset.etapa);
+
+        state.detalheModo =
+          indice === 4 && status === "EM_EXECUCAO"
+            ? "encerrar"
+            : "principal";
+
+        renderDetalhe();
+      };
+
+      etapa.onclick = ir;
+      etapa.onkeydown = evento => {
+        if (evento.key === "Enter" || evento.key === " ") {
+          evento.preventDefault();
+          ir();
+        }
+      };
+    });
+}
+
+
+/* ==========================================================
+   DIARIO DE BORDO
+   Tudo o que foi registrado em "Como foi o periodo?", da EPS
+   e da EduNova, do mais recente para o mais antigo.
+========================================================== */
+
+function formatarDataDiario(texto) {
+  if (!texto) return "";
+  const [ano, mes, dia] = String(texto).slice(0, 10).split("-");
+  return dia && mes ? `${dia}/${mes}/${ano}` : texto;
+}
+
+async function carregarDiarioEps(codigo) {
+  const alvo = document.getElementById("diarioEps");
+  if (!alvo) return;
+
+  try {
+    const dados = await api(
+      `/api/external/campaigns/${encodeURIComponent(codigo)}/diario?email=${qemail()}`
+    );
+
+    const entradas = dados.entradas || [];
+    const atual = document.getElementById("diarioEps");
+    if (!atual) return;
+
+    atual.innerHTML = `
+      <h3>Diário de bordo</h3>
+      <p>
+        ${
+          entradas.length
+            ? "Tudo o que foi registrado em “Como foi o período?”, pela sua equipe e pela EduNova."
+            : "Ainda não há registros. Cada atualização com “Como foi o período?” preenchido aparece aqui."
+        }
+      </p>
+      ${entradas.map(item => `
+        <article class="diario-item ${item.origem === "EDUNOVA" ? "edunova" : ""}">
+          <header>
+            <strong>${esc(formatarDataDiario(item.data))}</strong>
+            <span>${item.origem === "EDUNOVA" ? "EduNova" : "Sua equipe"}${item.autor ? " · " + esc(item.autor) : ""}</span>
+          </header>
+          <p>${esc(item.texto)}</p>
+        </article>
+      `).join("")}
+    `;
+  } catch (erro) {
+    alvo.innerHTML = "";
+    console.warn("Diário indisponível:", erro);
+  }
 }
 
 
@@ -1405,6 +1801,22 @@ function barraEtapas(
     etapaAtual(
       status
     );
+
+  estilosNavegacaoEps();
+
+  /* Etapa destacada: quando a EPS abre o encerramento, o
+     destaque vai para "Finalizar". */
+  const destacada =
+    status === "EM_EXECUCAO" && state.detalheModo === "encerrar"
+      ? 4
+      : atual;
+
+  /* Clicaveis: a etapa atual e, durante a execucao, a de
+     Finalizar. Etapas futuras ficam bloqueadas porque
+     dependem de concluir a atual. */
+  const clicavel = index =>
+    index === atual
+    || (status === "EM_EXECUCAO" && index === 4);
 
   const etapas = [
     "Preparar",
@@ -1427,10 +1839,20 @@ function barraEtapas(
                     ? "done"
                     : ""
                 } ${
-                  index === atual
+                  index === destacada
                     ? "active"
                     : ""
+                } ${
+                  clicavel(index)
+                    ? "clicavel"
+                    : ""
                 }"
+                data-etapa="${index}"
+                ${
+                  clicavel(index)
+                    ? `role="button" tabindex="0" title="${index === 4 && status === "EM_EXECUCAO" ? "Finalizar a campanha" : "Abrir esta etapa"}"`
+                    : ""
+                }
               >
                 <span>
                   ${
@@ -1613,6 +2035,15 @@ function preparacaoHtml() {
               type="number"
               min="0"
             >
+
+          </div>
+
+          <div
+            id="prepAtuacaoWrap"
+            class="full hidden"
+          >
+
+            ${camposAtuacaoEpsHtml()}
 
           </div>
 
@@ -1805,12 +2236,16 @@ function execucaoHtml() {
         </div>
 
         <h2>
-          Atualização rápida
+          Registro de execução
         </h2>
 
         <p class="eps-action-intro">
-          Registre o resultado do período.
-          Os indicadores operacionais ficam opcionais.
+          Conte como está a operação e registre o que
+          aconteceu no período. Os números de venda e
+          matrícula são apurados pela EduNova no encerramento,
+          então você não precisa preenchê-los aqui.
+          Quando a campanha terminar, clique em
+          <strong>Finalizar</strong> na barra de etapas acima.
         </p>
 
         <div class="grid2 eps-form-v52">
@@ -1831,40 +2266,30 @@ function execucaoHtml() {
 
           <div></div>
 
-          <div>
+          <div class="full">
 
             <label>
-              Vendas
+              Como foi o período?
             </label>
 
-            <input
-              id="execVendas"
-              type="number"
-              min="0"
-              placeholder="0"
-            >
+            <textarea
+              id="execObs"
+              placeholder="Ex.: base veio com muito telefone inválido; ficamos sem operador na quarta; abordagem nova teve boa aceitação."
+            ></textarea>
 
-          </div>
-
-          <div>
-
-            <label>
-              Matrículas
-            </label>
-
-            <input
-              id="execMatriculas"
-              type="number"
-              min="0"
-              placeholder="0"
-            >
+            <span class="field-help">
+              É aqui que a EduNova entende o que aconteceu por
+              trás dos números. Vale registrar dificuldade,
+              mudança de rota ou qualquer coisa fora do
+              previsto.
+            </span>
 
           </div>
 
           <details class="full advanced-details eps-operational-details">
 
             <summary>
-              Indicadores operacionais
+              Volume trabalhado no período
               <span>opcional</span>
             </summary>
 
@@ -1898,19 +2323,6 @@ function execucaoHtml() {
 
               </div>
 
-              <div class="full">
-
-                <label>
-                  Alguma ocorrência importante?
-                </label>
-
-                <textarea
-                  id="execObs"
-                  placeholder="Opcional"
-                ></textarea>
-
-              </div>
-
             </div>
 
           </details>
@@ -1921,7 +2333,7 @@ function execucaoHtml() {
               class="btn btn-lg"
               id="salvarAtualizacao"
             >
-              Salvar atualização
+              Salvar registro
             </button>
 
           </div>
@@ -1930,20 +2342,29 @@ function execucaoHtml() {
 
         <div id="msg"></div>
 
-        <div class="eps-close-link">
+        <details class="advanced-details" style="margin-top:20px">
+          <summary>
+            Canais e copy de WhatsApp
+            <span>pode preencher ou atualizar a qualquer momento</span>
+          </summary>
 
-          <span>
-            A campanha terminou?
-          </span>
+          <div class="advanced-body">
+            <p class="muted" style="margin:10px 0 14px">
+              Se a operação começou pelo discador, registre aqui a copy
+              quando os disparos de WhatsApp forem iniciar.
+            </p>
 
-          <button
-            class="btn secondary"
-            id="abrirEncerramento"
-          >
-            Finalizar campanha
-          </button>
+            ${camposAtuacaoEpsHtml()}
 
-        </div>
+            <div id="copyExecMsg"></div>
+
+            <button class="btn" id="salvarCopyExec" style="margin-top:14px">
+              Salvar canais e copy
+            </button>
+          </div>
+        </details>
+
+        <section id="diarioEps" class="diario-eps"></section>
 
       </div>
     </div>
@@ -1977,39 +2398,12 @@ function encerramentoHtml() {
         </h2>
 
         <p class="eps-action-intro">
-          Precisamos apenas do fechamento
-          e de um aprendizado principal.
+          Precisamos do seu fechamento operacional. A apuração
+          de resultado fica com a EduNova, que faz a análise
+          final com os dados de matrícula.
         </p>
 
         <div class="grid2 eps-form-v52">
-
-          <div>
-
-            <label>
-              Vendas finais
-            </label>
-
-            <input
-              id="fimVendas"
-              type="number"
-              min="0"
-            >
-
-          </div>
-
-          <div>
-
-            <label>
-              Matrículas finais
-            </label>
-
-            <input
-              id="fimMatriculas"
-              type="number"
-              min="0"
-            >
-
-          </div>
 
           <div class="full">
 
@@ -2024,6 +2418,12 @@ function encerramentoHtml() {
               id="fimAprendizado"
               placeholder="O que funcionou, o que dificultou ou o que deve mudar na próxima campanha?"
             ></textarea>
+
+            <span class="field-help">
+              É a parte mais útil deste fechamento: o que você
+              escrever aqui entra na análise da EduNova e ajuda a
+              desenhar a próxima campanha.
+            </span>
 
           </div>
 
@@ -2055,9 +2455,8 @@ function encerramentoHtml() {
                 </strong>
 
                 <small>
-                  A execução foi concluída
-                  e os resultados acima representam
-                  o fechamento da EPS.
+                  A execução foi concluída e não haverá mais
+                  acionamento desta campanha pela sua operação.
                 </small>
               </span>
 
@@ -2119,6 +2518,8 @@ function finalizadaHtml() {
       </button>
 
     </div>
+
+    <section id="diarioEps" class="diario-eps"></section>
   `;
 }
 
@@ -2218,6 +2619,274 @@ function bindAcaoPrincipal(
 }
 
 
+/* ==========================================================
+   ATUACAO POR CANAL E COPY
+   ==========================================================
+   A EPS ve a sugestao do Planejamento e registra como vai
+   atuar de fato. Quando houver WhatsApp, entra a copy e uma
+   imagem opcional.
+
+   Tudo opcional: o plano operacional salva mesmo sem isso.
+   ========================================================== */
+
+/* Campos de canais e copy. Os mesmos ids servem na
+   preparacao e na execucao, que nunca aparecem juntas, para
+   bindAtuacaoEps e salvarAtuacaoEps funcionarem nas duas. */
+function camposAtuacaoEpsHtml() {
+  return `
+            <div id="prepSugestao"></div>
+
+            <label>
+              Como vocês vão atuar?
+              <span class="optional-label">opcional</span>
+            </label>
+
+            <div class="v10-filtros" style="margin:4px 0 12px">
+              ${
+                [
+                  ["WHATSAPP", "WhatsApp"],
+                  ["DISCADOR", "Discador"],
+                  ["RCS", "RCS"],
+                  ["TODOS", "Todos os canais"]
+                ]
+                  .map(([valor, rotulo]) => `
+                    <label class="v10-filtro" style="cursor:pointer">
+                      <input
+                        type="checkbox"
+                        class="prepCanal"
+                        value="${valor}"
+                      > ${rotulo}
+                    </label>
+                  `)
+                  .join("")
+              }
+            </div>
+
+            <div id="prepCopyWrap" class="hidden">
+
+              <label>
+                Copy do WhatsApp
+                <span class="optional-label">opcional</span>
+              </label>
+
+              <textarea
+                id="prepCopy"
+                placeholder="Escreva a mensagem que será enviada."
+              ></textarea>
+
+              <label style="margin-top:12px">
+                Imagem da copy
+                <span class="optional-label">opcional</span>
+              </label>
+
+              <input
+                id="prepImagem"
+                type="file"
+                accept="image/png,image/jpeg,image/webp"
+              >
+
+              <small class="muted">
+                PNG, JPG ou WEBP, até 1,5 MB.
+              </small>
+
+              <div id="prepImagemPreview"></div>
+
+            </div>
+  `;
+}
+
+
+const CANAL_LABEL_EPS = {
+  WHATSAPP: "WhatsApp",
+  DISCADOR: "Discador",
+  RCS: "RCS",
+  TODOS: "Todos os canais"
+};
+
+let atuacaoImagem = null;
+let atuacaoTinhaImagem = false;
+
+
+function atualizarCopyVisivel() {
+
+  const marcados =
+    [...document.querySelectorAll(".prepCanal:checked")]
+      .map(item => item.value);
+
+  const mostra =
+    marcados.includes("WHATSAPP")
+    || marcados.includes("TODOS");
+
+  document
+    .getElementById("prepCopyWrap")
+    ?.classList
+    .toggle("hidden", !mostra);
+}
+
+
+async function bindAtuacaoEps(campaign) {
+
+  atuacaoImagem = null;
+  atuacaoTinhaImagem = false;
+
+  document
+    .querySelectorAll(".prepCanal")
+    .forEach(
+      item => item.onchange = atualizarCopyVisivel
+    );
+
+  const entrada =
+    document.getElementById("prepImagem");
+
+  if (entrada) {
+    entrada.onchange = () => {
+
+      const arquivo = entrada.files?.[0];
+
+      const previa =
+        document.getElementById("prepImagemPreview");
+
+      if (!arquivo) {
+        atuacaoImagem = null;
+        previa.innerHTML = "";
+        return;
+      }
+
+      /* Barra aqui o que o servidor recusaria depois, para
+         a pessoa saber na hora e nao ao salvar.          */
+      if (arquivo.size > 1500000) {
+        previa.innerHTML =
+          `<p class="muted">A imagem passa de 1,5 MB. Escolha outra.</p>`;
+        entrada.value = "";
+        atuacaoImagem = null;
+        return;
+      }
+
+      const leitor = new FileReader();
+
+      leitor.onload = () => {
+        const dados = String(leitor.result);
+
+        atuacaoImagem = {
+          base64: dados.split(",")[1],
+          nome: arquivo.name,
+          tipo: arquivo.type
+        };
+
+        previa.innerHTML =
+          `<img src="${dados}" alt="Prévia"
+             style="max-width:220px;margin-top:10px;border:1px solid var(--c-rule);border-radius:6px;display:block">`;
+      };
+
+      leitor.readAsDataURL(arquivo);
+    };
+  }
+
+  atualizarCopyVisivel();
+
+  // Sugestao do Planejamento e o que ja foi salvo antes.
+  try {
+    const dados =
+      await api(
+        `/api/external/campaigns/${encodeURIComponent(campaign.codigo_campanha)}/atuacao?email=${qemail()}`
+      );
+
+    const caixa =
+      document.getElementById("prepSugestao");
+
+    if (caixa && dados.sugestao) {
+
+      const canais =
+        (dados.sugestao.canais || [])
+          .map(c => CANAL_LABEL_EPS[c] || c)
+          .join(", ") || "não informado";
+
+      caixa.innerHTML = `
+        <div class="notice" style="margin-bottom:14px">
+          <strong>Sugestão do Planejamento: ${esc(canais)}</strong>
+          ${
+            dados.sugestao.justificativa
+              ? `<br>${esc(dados.sugestao.justificativa)}`
+              : ""
+          }
+        </div>
+      `;
+    }
+
+    const minha = dados.minha;
+
+    if (minha) {
+
+      (minha.canais || []).forEach(canal => {
+        const campo =
+          document.querySelector(
+            `.prepCanal[value="${canal}"]`
+          );
+
+        if (campo) campo.checked = true;
+      });
+
+      const copy =
+        document.getElementById("prepCopy");
+
+      if (copy && minha.copy_whatsapp) {
+        copy.value = minha.copy_whatsapp;
+      }
+
+      if (minha.imagem_base64) {
+        atuacaoTinhaImagem = true;
+
+        document
+          .getElementById("prepImagemPreview")
+          .innerHTML =
+            `<img src="data:${minha.imagem_tipo};base64,${minha.imagem_base64}"
+               alt="Imagem salva"
+               style="max-width:220px;margin-top:10px;border:1px solid var(--c-rule);border-radius:6px;display:block">`;
+      }
+
+      atualizarCopyVisivel();
+    }
+
+  } catch (erro) {
+    // Sem sugestao ainda: a tela continua utilizavel.
+  }
+}
+
+
+async function salvarAtuacaoEps(codigo) {
+
+  const canais =
+    [...document.querySelectorAll(".prepCanal:checked")]
+      .map(item => item.value);
+
+  const copy =
+    document.getElementById("prepCopy")?.value || "";
+
+  if (!canais.length && !copy.trim()) return;
+
+  const corpo = {
+    canais,
+    copy_whatsapp: copy,
+    manter_imagem: atuacaoTinhaImagem && !atuacaoImagem
+  };
+
+  if (atuacaoImagem) {
+    corpo.imagem_base64 = atuacaoImagem.base64;
+    corpo.imagem_nome = atuacaoImagem.nome;
+    corpo.imagem_tipo = atuacaoImagem.tipo;
+  }
+
+  await api(
+    `/api/external/campaigns/${encodeURIComponent(codigo)}/atuacao?email=${qemail()}`,
+    {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify(corpo)
+    }
+  );
+}
+
+
 function bindPreparacao(
   campaign
 ) {
@@ -2251,12 +2920,25 @@ function bindPreparacao(
           "hidden",
           !ativo
         );
+
+      /* Canal e copy so fazem sentido com mailing. */
+      document
+        .getElementById(
+          "prepAtuacaoWrap"
+        )
+        ?.classList
+        .toggle(
+          "hidden",
+          !ativo
+        );
     };
 
   mailing.onchange =
     toggleMailing;
 
   toggleMailing();
+
+  bindAtuacaoEps(campaign);
 
   document
     .getElementById(
@@ -2455,6 +3137,21 @@ function bindPreparacao(
             }
           );
 
+          /* A atuacao vai numa chamada propria: se
+             falhar, o plano operacional ja esta salvo. */
+          if (mailingAtivo) {
+            try {
+              await salvarAtuacaoEps(
+                campaign.codigo_campanha
+              );
+            } catch (erroAtuacao) {
+              console.warn(
+                "Atuacao:",
+                erroAtuacao.message
+              );
+            }
+          }
+
           await refreshCurrent(
             campaign.codigo_campanha
           );
@@ -2623,17 +3320,6 @@ function bindExecucao(
     return;
   }
 
-  document
-    .getElementById(
-      "abrirEncerramento"
-    )
-    .onclick =
-      () => {
-        state.detalheModo =
-          "encerrar";
-
-        renderDetalhe();
-      };
 
   document
     .getElementById(
@@ -2699,17 +3385,11 @@ function bindExecucao(
                 "execContatos"
               ),
 
-            vendas:
-              parse(
-                "execVendas"
-              ),
+            /* venda e matricula sao apuradas pelo
+               Planejamento no encerramento, com o dado
+               do Databricks. A EPS nao preenche. */
 
-            matriculas:
-              parse(
-                "execMatriculas"
-              ),
-
-            resultado_periodo:
+            ocorrencias_relevantes:
               obs
           },
 
@@ -2741,6 +3421,10 @@ function bindExecucao(
 
           msg(
             "Atualização salva com sucesso."
+          );
+
+          carregarDiarioEps(
+            campaign.codigo_campanha
           );
 
         } catch (error) {
@@ -2829,15 +3513,8 @@ function bindEncerramento(
           execucao_dentro_vigencia:
             true,
 
-          vendas_final:
-            parse(
-              "fimVendas"
-            ),
-
-          matriculas_final:
-            parse(
-              "fimMatriculas"
-            ),
+          /* vendas_final e matriculas_final ficam de fora:
+             a apuracao e do Planejamento. */
 
           principais_gaps:
             null,
@@ -3107,8 +3784,337 @@ function hideLoading() {
 }
 
 
+/* ==========================================================
+   SENHA
+   A senha e pedida na tela de login (login_interno.html e
+   login_eps.html). Aqui dentro do portal ficam so:
+   - a guarda: sem senha confirmada nesta aba, volta ao login
+   - "Trocar senha" no cabecalho
+   - para ADMIN, redefinir a senha de outro usuario
+========================================================== */
+
+const SenhaPortal = (() => {
+
+  let cfg = {
+    portal: "",
+    paginaLogin: "/",
+    email: () => "",
+    onSair: () => {},
+    podeRedefinir: () => false,
+    headersAdmin: () => ({})
+  };
+
+  const chaveSessao = () => `senha_ok_${cfg.portal}`;
+
+  const escS = valor =>
+    String(valor ?? "").replace(
+      /[&<>"']/g,
+      c => ({"&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"}[c])
+    );
+
+  function estilos() {
+    if (document.getElementById("senhaEstilos")) return;
+
+    const style = document.createElement("style");
+    style.id = "senhaEstilos";
+    style.textContent = `
+      .sp-fundo{
+        position:fixed;inset:0;z-index:2147483000;
+        display:flex;align-items:flex-start;justify-content:center;
+        padding:48px 16px;overflow-y:auto;
+        background:rgba(23,22,27,.5);backdrop-filter:blur(2px);
+      }
+      .sp-card{
+        width:100%;max-width:470px;padding:34px 36px 32px;
+        border:1px solid var(--c-rule);border-radius:12px;
+        background:var(--c-surface);color:var(--c-ink);
+        box-shadow:0 24px 70px rgba(23,22,27,.28);
+      }
+      .sp-kicker{
+        display:flex;align-items:center;gap:11px;margin-bottom:14px;
+        color:var(--c-ink-3);font-size:14px;font-weight:500;
+      }
+      .sp-kicker::before{content:"";width:24px;height:2px;background:var(--c-accent)}
+      .sp-card h2{margin:0;font-size:30px;font-weight:600;line-height:1.05;letter-spacing:-.04em}
+      .sp-sub{margin:10px 0 24px;color:var(--c-ink-2);font-size:15px;line-height:1.5}
+      .sp-campo + .sp-campo{margin-top:16px}
+      .sp-campo label{display:block;margin:0 0 8px;color:var(--c-ink-2);font-size:14px;font-weight:500}
+      .sp-campo input,.sp-campo select{
+        width:100%;height:50px;padding:0 15px;
+        border:1px solid var(--c-rule);border-radius:8px;
+        background:var(--c-surface);color:var(--c-ink);font:inherit;font-size:16px;
+      }
+      .sp-campo input:focus,.sp-campo select:focus{
+        border-color:var(--c-accent);outline:none;box-shadow:0 0 0 3px var(--c-accent-soft);
+      }
+      .sp-dica{margin-top:8px;color:var(--c-ink-3);font-size:13px;line-height:1.45}
+      .sp-msg{margin-top:14px;font-size:14px;line-height:1.45}
+      .sp-msg.erro{color:var(--c-stop)}
+      .sp-msg.ok{color:var(--c-ok)}
+      .sp-acoes{display:flex;gap:10px;margin-top:22px}
+      .sp-btn{
+        flex:1;min-height:50px;border:1px solid var(--c-ink);border-radius:8px;
+        background:var(--c-ink);color:#fff;font:inherit;font-size:16px;font-weight:500;cursor:pointer;
+      }
+      .sp-btn:hover{background:#000}
+      .sp-btn[aria-busy="true"]{opacity:.7;pointer-events:none}
+      .sp-btn.sec{background:transparent;color:var(--c-ink);border-color:var(--c-rule)}
+      .sp-btn.sec:hover{background:var(--c-paper);border-color:var(--c-ink-3)}
+      .sp-sep{margin:28px 0 22px;border:0;border-top:1px solid var(--c-rule)}
+      .sp-card h3{margin:0 0 6px;font-size:18px;font-weight:600;letter-spacing:-.02em}
+      @media (max-width:560px){.sp-card{padding:26px 22px}.sp-card h2{font-size:25px}}
+    `;
+    document.head.appendChild(style);
+  }
+
+  async function post(url, body, headers = {}) {
+    const r = await fetch(url, {
+      method: "POST",
+      headers: Object.assign({"Content-Type": "application/json"}, headers),
+      body: JSON.stringify(body)
+    });
+
+    let d = {};
+    try { d = await r.json(); } catch {}
+
+    if (!r.ok) {
+      throw new Error(
+        typeof d.detail === "string"
+          ? d.detail
+          : "Não foi possível concluir. Tente novamente."
+      );
+    }
+
+    return d;
+  }
+
+  function fechar() {
+    const atual = document.getElementById("senhaFundo");
+    if (atual) atual.remove();
+  }
+
+  function mensagem(caixa, texto, tipo) {
+    caixa.className = `sp-msg ${tipo}`;
+    caixa.textContent = texto;
+  }
+
+  async function ocupado(botao, tarefa) {
+    botao.setAttribute("aria-busy", "true");
+    try {
+      await tarefa();
+    } finally {
+      botao.removeAttribute("aria-busy");
+    }
+  }
+
+  /* ---------- Trocar senha ---------- */
+
+  function abrirTroca() {
+    estilos();
+    fechar();
+
+    const email = cfg.email();
+    const admin = cfg.podeRedefinir();
+
+    const fundo = document.createElement("div");
+    fundo.className = "sp-fundo";
+    fundo.id = "senhaFundo";
+
+    fundo.innerHTML = `
+      <div class="sp-card" role="dialog" aria-modal="true" aria-labelledby="spTitulo">
+        <div class="sp-kicker">Sua conta</div>
+        <h2 id="spTitulo">Trocar senha</h2>
+        <p class="sp-sub">${escS(email)}</p>
+
+        <div class="sp-campo">
+          <label for="spAtual">Senha atual</label>
+          <input id="spAtual" type="password" autocomplete="current-password">
+        </div>
+        <div class="sp-campo">
+          <label for="spNova">Nova senha</label>
+          <input id="spNova" type="password" autocomplete="new-password">
+          <div class="sp-dica">Mínimo de 8 caracteres, com letras e números.</div>
+        </div>
+        <div class="sp-campo">
+          <label for="spConf">Confirme a nova senha</label>
+          <input id="spConf" type="password" autocomplete="new-password">
+        </div>
+
+        <div class="sp-msg" id="spMsg"></div>
+
+        <div class="sp-acoes">
+          <button class="sp-btn sec" id="spCancelar">Fechar</button>
+          <button class="sp-btn" id="spSalvar">Salvar nova senha</button>
+        </div>
+
+        ${
+          admin
+            ? `
+              <hr class="sp-sep">
+              <h3>Redefinir senha de um usuário</h3>
+              <p class="sp-sub" style="margin-bottom:18px">
+                Apaga a senha atual da pessoa. No próximo acesso, ela cria uma nova.
+              </p>
+              <div class="sp-campo">
+                <label for="spRedEmail">E-mail do usuário</label>
+                <input id="spRedEmail" type="email" spellcheck="false">
+              </div>
+              <div class="sp-campo">
+                <label for="spRedPortal">Portal</label>
+                <select id="spRedPortal">
+                  <option value="interno">Interno</option>
+                  <option value="eps">EPS</option>
+                </select>
+              </div>
+              <div class="sp-msg" id="spRedMsg"></div>
+              <div class="sp-acoes">
+                <button class="sp-btn sec" id="spRedefinir">Redefinir senha</button>
+              </div>
+            `
+            : ""
+        }
+      </div>
+    `;
+
+    document.body.appendChild(fundo);
+    fundo.querySelector("#spAtual").focus();
+
+    fundo.onclick = e => { if (e.target === fundo) fechar(); };
+    fundo.onkeydown = e => { if (e.key === "Escape") fechar(); };
+    fundo.querySelector("#spCancelar").onclick = fechar;
+
+    const botao = fundo.querySelector("#spSalvar");
+    const msg = fundo.querySelector("#spMsg");
+
+    const salvar = () => ocupado(botao, async () => {
+      const atual = fundo.querySelector("#spAtual").value;
+      const nova = fundo.querySelector("#spNova").value;
+      const conf = fundo.querySelector("#spConf").value;
+
+      if (!atual || !nova) {
+        return mensagem(msg, "Preencha a senha atual e a nova senha.", "erro");
+      }
+
+      if (nova !== conf) {
+        return mensagem(msg, "A confirmação não confere com a nova senha.", "erro");
+      }
+
+      try {
+        await post("/api/auth/senha/trocar", {
+          portal: cfg.portal,
+          email,
+          senha_atual: atual,
+          nova_senha: nova
+        });
+
+        ["#spAtual", "#spNova", "#spConf"].forEach(s => fundo.querySelector(s).value = "");
+        mensagem(msg, "Senha alterada. Use a nova senha no próximo acesso.", "ok");
+
+      } catch (erro) {
+        mensagem(msg, erro.message, "erro");
+      }
+    });
+
+    botao.onclick = salvar;
+    ["#spAtual", "#spNova", "#spConf"].forEach(
+      s => fundo.querySelector(s).onkeydown = e => { if (e.key === "Enter") salvar(); }
+    );
+
+    if (admin) {
+      const red = fundo.querySelector("#spRedefinir");
+      const redMsg = fundo.querySelector("#spRedMsg");
+
+      red.onclick = () => ocupado(red, async () => {
+        const alvo = fundo.querySelector("#spRedEmail").value.trim().toLowerCase();
+        const portal = fundo.querySelector("#spRedPortal").value;
+
+        if (!alvo) return mensagem(redMsg, "Informe o e-mail do usuário.", "erro");
+        if (!confirm(`Redefinir a senha de ${alvo}?`)) return;
+
+        try {
+          await post(
+            "/api/internal/usuarios/senha/redefinir",
+            {portal, email: alvo},
+            cfg.headersAdmin()
+          );
+          mensagem(redMsg, `Senha de ${alvo} redefinida. No próximo acesso, a pessoa cria uma nova.`, "ok");
+        } catch (erro) {
+          mensagem(redMsg, erro.message, "erro");
+        }
+      });
+    }
+  }
+
+  /* ---------- Guarda ----------
+     Sem senha confirmada nesta aba para este e-mail, volta
+     para a tela de login, que pede a senha.               */
+
+  function exigir(email, onOk) {
+    email = (email || "").trim().toLowerCase();
+
+    if (email && sessionStorage.getItem(chaveSessao()) === email) {
+      return onOk();
+    }
+
+    window.location.href = cfg.paginaLogin;
+  }
+
+  async function sair() {
+    sessionStorage.removeItem(chaveSessao());
+    fechar();
+
+    /* Apaga o cookie de sessao no servidor. */
+    try {
+      await fetch("/api/auth/sair", {
+        method: "POST",
+        headers: {"Content-Type": "application/json"},
+        body: JSON.stringify({portal: cfg.portal})
+      });
+    } catch {}
+
+    cfg.onSair();
+  }
+
+  function configurar(opcoes) {
+    cfg = Object.assign(cfg, opcoes);
+  }
+
+  /* Botoes do cabecalho: data-senha-acao="trocar" | "sair" */
+  document.addEventListener("click", evento => {
+    const alvo = evento.target.closest("[data-senha-acao]");
+    if (!alvo) return;
+
+    evento.preventDefault();
+
+    if (alvo.dataset.senhaAcao === "trocar") abrirTroca();
+    if (alvo.dataset.senhaAcao === "sair") sair();
+  });
+
+  return {configurar, exigir, abrirTroca, sair};
+})();
+
+
+SenhaPortal.configurar({
+  portal: "eps",
+  paginaLogin: "index.html",
+  email: () => state.email,
+  onSair: () => {
+    localStorage.removeItem(
+      "portal_eps_email"
+    );
+
+    state.email = "";
+
+    window.location.href = "index.html";
+  }
+});
+
+
 if (state.email) {
-  carregar();
+  SenhaPortal.exigir(
+    state.email,
+    carregar
+  );
 } else {
-  login();
+  window.location.href = "index.html";
 }

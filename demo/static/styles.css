@@ -4942,3 +4942,226 @@ body:has(.modal) .v9-topbar{
   .modal-card,.cadastro-modal{padding:20px 18px 22px}
   .modal-head h2{font-size:19px}
 }
+
+/* ==========================================================
+   V10.8 — DASHBOARD E PORTAL EPS
+   ========================================================== */
+
+/* ---------- Funil ---------- */
+.dash-funil{display:flex;flex-direction:column;gap:14px;margin-top:22px}
+.dash-etapa-topo{
+  display:flex;align-items:baseline;justify-content:space-between;
+  gap:12px;margin-bottom:7px;
+}
+.dash-etapa-topo span{color:var(--c-ink-2);font-size:14px}
+.dash-etapa-topo strong{
+  font-size:19px;font-weight:600;letter-spacing:-.025em;
+  font-variant-numeric:tabular-nums;
+}
+.dash-barra{
+  height:12px;border-radius:2px;background:var(--c-rule-soft);overflow:hidden;
+}
+.dash-barra i{
+  display:block;height:100%;background:var(--c-accent);
+  transition:width .3s ease;
+}
+.dash-etapa-pe{
+  margin-top:6px;color:var(--c-ink-3);font-size:13px;
+}
+
+/* ---------- Classificação ---------- */
+.dash-classes{display:flex;flex-direction:column;gap:14px;margin-top:22px}
+.dash-barra i.sucesso{background:var(--c-ok)}
+.dash-barra i.oportunidade_melhoria{background:var(--c-wait)}
+.dash-barra i.sem_sucesso{background:var(--c-stop)}
+.dash-barra i.sem_classificacao{background:var(--c-ink-3)}
+
+/* ---------- Aprendizados ----------
+   Fio de cor à esquerda pela classificação: bate o olho e
+   já sabe se a leitura é de acerto ou de problema. */
+.dash-aprendizados{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(320px,1fr));
+  gap:14px;margin-top:22px;
+}
+.dash-aprendizado{
+  padding:18px 20px;
+  border:1px solid var(--c-rule);
+  border-left:3px solid var(--c-ink-3);
+  border-radius:8px;background:var(--c-surface);
+}
+.dash-aprendizado.sucesso{border-left-color:var(--c-ok)}
+.dash-aprendizado.oportunidade_melhoria{border-left-color:var(--c-wait)}
+.dash-aprendizado.sem_sucesso{border-left-color:var(--c-stop)}
+.dash-aprendizado-topo{
+  display:flex;align-items:center;justify-content:space-between;
+  gap:10px;margin-bottom:10px;
+}
+.dash-aprendizado-topo strong{
+  color:var(--c-ink-2);font-size:13px;font-weight:600;
+}
+.dash-aprendizado-topo span{color:var(--c-ink-3);font-size:13px}
+.dash-aprendizado h4{
+  margin:0 0 8px;font-size:16px;font-weight:600;
+  letter-spacing:-.02em;line-height:1.3;
+}
+.dash-aprendizado p{
+  margin:0;color:var(--c-ink-2);font-size:14px;line-height:1.55;
+}
+
+/* ---------- Portal EPS: mesma linguagem do interno ----------
+   A régua de três números deixava a tela vazia. Vira grade,
+   como no portal interno. */
+.eps-v9-metrics{
+  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:0;border-top:1px solid var(--c-ink);
+  border-bottom:1px solid var(--c-ink);background:var(--c-surface);
+}
+.eps-v9-metrics .v9-metric-card{
+  min-height:132px;padding:24px;
+  border:0;border-right:1px solid var(--c-rule-soft);border-radius:0;
+}
+.eps-v9-metrics .v9-metric-card:last-child{border-right:0}
+.eps-v9-metrics .v9-metric-card span{font-size:14px}
+.eps-v9-metrics .v9-metric-card strong{font-size:34px}
+.eps-v9-metrics .v9-metric-card small{font-size:13px}
+
+.eps-v9-card-grid{
+  display:grid;grid-template-columns:repeat(auto-fill,minmax(360px,1fr));
+  gap:16px;margin-top:20px;
+}
+.eps-v9-card{padding:22px 22px 22px 19px;border-radius:8px}
+.eps-v9-card h3{font-size:18px;letter-spacing:-.025em;margin:10px 0 8px}
+
+@media (max-width:860px){
+  .eps-v9-metrics{grid-template-columns:1fr}
+  .eps-v9-metrics .v9-metric-card{
+    border-right:0;border-top:1px solid var(--c-rule-soft);
+  }
+  .eps-v9-metrics .v9-metric-card:first-child{border-top:0}
+}
+
+/* ---------- V10.9 — INDICADORES EM DESTAQUE ---------- */
+.dash-kpis{
+  display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));
+  gap:0;margin-top:26px;
+  border-top:1px solid var(--c-ink);border-bottom:1px solid var(--c-ink);
+  background:var(--c-surface);
+}
+.dash-kpi{
+  padding:22px 20px;border-right:1px solid var(--c-rule-soft);
+}
+.dash-kpi:last-child{border-right:0}
+.dash-kpi span{
+  display:block;color:var(--c-ink-2);font-size:13px;font-weight:500;
+}
+.dash-kpi strong{
+  display:block;margin-top:10px;
+  font-size:38px;font-weight:600;line-height:1;letter-spacing:-.04em;
+  font-variant-numeric:tabular-nums;
+}
+.dash-kpi small{
+  display:block;margin-top:8px;color:var(--c-ink-3);font-size:12px;
+}
+/* Um destaque por tela: o indicador que resume o resultado. */
+.dash-kpi.destaque{background:var(--c-ink)}
+.dash-kpi.destaque span{color:#A5A2AC}
+.dash-kpi.destaque strong{color:#fff}
+.dash-kpi.destaque small{color:#787480}
+
+/* ---------- Blocos de aprendizado ---------- */
+.dash-bloco{margin-top:12px}
+.dash-bloco b{
+  display:block;margin-bottom:4px;
+  color:var(--c-ink-3);font-size:12px;font-weight:600;
+}
+.dash-bloco p{
+  margin:0;color:var(--c-ink-2);font-size:14px;line-height:1.55;
+}
+.dash-bloco.aprendizado{
+  padding:12px 14px;margin-top:14px;
+  border-left:2px solid var(--c-accent);
+  background:var(--c-paper);border-radius:0 6px 6px 0;
+}
+.dash-bloco.aprendizado b{color:var(--c-accent)}
+
+@media (max-width:640px){
+  .dash-kpi{border-right:0;border-bottom:1px solid var(--c-rule-soft)}
+  .dash-kpi strong{font-size:30px}
+}
+
+/* ---------- V11 — PORTAL EPS (especificidade reforçada) ----------
+   As regras anteriores empatavam com as das camadas V9 e
+   perdiam dentro de media queries. Aqui o seletor combina as
+   duas classes que o elemento já tem, o que vence sem
+   precisar de !important. */
+
+.v9-metric-grid.eps-v9-metrics{
+  display:grid;
+  grid-template-columns:repeat(3,minmax(0,1fr));
+  gap:0;
+  border-top:1px solid var(--c-ink);
+  border-bottom:1px solid var(--c-ink);
+  background:var(--c-surface);
+}
+.v9-metric-grid.eps-v9-metrics .v9-metric-card{
+  min-height:136px;
+  padding:24px;
+  border:0;
+  border-right:1px solid var(--c-rule-soft);
+  border-radius:0;
+  background:transparent;
+  box-shadow:none;
+}
+.v9-metric-grid.eps-v9-metrics .v9-metric-card:last-child{
+  border-right:0;
+}
+.v9-metric-grid.eps-v9-metrics .v9-metric-card span{font-size:14px}
+.v9-metric-grid.eps-v9-metrics .v9-metric-card strong{font-size:36px}
+.v9-metric-grid.eps-v9-metrics .v9-metric-card small{font-size:13px}
+
+/* Fio roxo só no que exige ação hoje. */
+.v9-metric-grid.eps-v9-metrics .v9-metric-card.is-live strong{
+  color:var(--c-accent);
+}
+
+.eps-v9-card-grid{
+  display:grid;
+  grid-template-columns:repeat(auto-fill,minmax(360px,1fr));
+  gap:16px;
+  margin-top:20px;
+}
+.eps-v9-card{
+  padding:24px 24px 24px 21px;
+  border:1px solid var(--c-rule);
+  border-left:3px solid var(--c-rule);
+  border-radius:8px;
+  background:var(--c-surface);
+  box-shadow:none;
+}
+.eps-v9-card.run{border-left-color:var(--c-accent)}
+.eps-v9-card.done{border-left-color:var(--c-ok)}
+.eps-v9-card h3{
+  margin:12px 0 10px;
+  font-size:18px;
+  font-weight:600;
+  letter-spacing:-.025em;
+  line-height:1.3;
+}
+.eps-v9-next{
+  margin-top:16px;
+  padding:14px 16px;
+  border:1px solid var(--c-rule);
+  border-radius:6px;
+  background:var(--c-paper);
+}
+
+@media (max-width:860px){
+  .v9-metric-grid.eps-v9-metrics{grid-template-columns:1fr}
+  .v9-metric-grid.eps-v9-metrics .v9-metric-card{
+    border-right:0;
+    border-top:1px solid var(--c-rule-soft);
+  }
+  .v9-metric-grid.eps-v9-metrics .v9-metric-card:first-child{
+    border-top:0;
+  }
+}

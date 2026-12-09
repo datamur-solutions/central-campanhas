@@ -274,6 +274,15 @@
       };
     }
 
+    if (u.includes("/api/internal/dashboard") && window.DEMO_DASHBOARD) {
+      return window.DEMO_DASHBOARD;
+    }
+
+    // ---- dashboard de apuracao do robo (static/demo-apuracao.js) ----
+    if (u.includes("/api/internal/apuracao/dashboard") && window.DEMO_APURACAO) {
+      return window.DEMO_APURACAO;
+    }
+
     // ---- escritas: aceitam e avisam que e demo ----
     if (metodo !== "GET") {
       return {
@@ -452,6 +461,14 @@
       }, 260);
     });
   };
+
+  // Os portais pedem senha uma vez por aba. Na demo, a sessao
+  // ja nasce confirmada para os dois usuarios de exemplo.
+  if (!localStorage.getItem("portal_interno_email")) {
+    localStorage.setItem("portal_interno_email", usuarioInterno.email_usuario);
+  }
+  sessionStorage.setItem("senha_ok_interno", (localStorage.getItem("portal_interno_email") || "").toLowerCase());
+  sessionStorage.setItem("senha_ok_eps", (localStorage.getItem("portal_eps_email") || "operador@voxa.example.com").toLowerCase());
 
   // O portal EPS identifica o usuario pelo e-mail guardado.
   if (!localStorage.getItem("portal_eps_email")) {
